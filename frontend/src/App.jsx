@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import 'leaflet/dist/leaflet.css'
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, Popup, CircleMarker } from 'react-leaflet'
+import TacticalCopilot from './TacticalCopilot'
 
 const missionStatusActions = {
   ASSIGNED: [
@@ -32,7 +33,791 @@ const navigationItems = [
   { id: 'vehicles', label: 'Vehicle Tracking', icon: '▣' },
   { id: 'shelters', label: 'Shelter Management', icon: '⌂' },
   { id: 'allocation', label: 'Resource Allocation', icon: '＋' },
+  { id: 'tactical-copilot', label: 'Tactical Copilot', icon: '✦' },
 ]
+
+const workspaceNavigationItems = [
+  { id: 'overview', label: 'Overview', icon: '⌂' },
+  { id: 'missions', label: 'Missions', icon: '⌁' },
+  { id: 'resources', label: 'Resources', icon: '◈' },
+  { id: 'facilities', label: 'Routes & Facilities', icon: '✚' },
+  { id: 'analysis', label: 'AI Disaster Analysis', icon: '✦' },
+  { id: 'weather', label: 'Weather Intelligence', icon: '☼' },
+  { id: 'historical-analytics', label: 'Historical Analytics', icon: '▤' },
+  { id: 'audit', label: 'Audit History', icon: '≡' },
+]
+
+const operationalDataWorkspaceIds = new Set([
+  'overview',
+  'missions',
+  'resources',
+  'facilities',
+  'analysis',
+  'audit',
+])
+
+const API_BASE_URL = 'http://127.0.0.1:8000'
+
+const weatherCodeLabels = {
+  0: 'Clear',
+  1: 'Mostly clear',
+  2: 'Partly cloudy',
+  3: 'Overcast',
+  45: 'Fog',
+  48: 'Rime fog',
+  51: 'Light drizzle',
+  53: 'Moderate drizzle',
+  55: 'Dense drizzle',
+  56: 'Light freezing drizzle',
+  57: 'Dense freezing drizzle',
+  61: 'Slight rain',
+  63: 'Moderate rain',
+  65: 'Heavy rain',
+  66: 'Light freezing rain',
+  67: 'Heavy freezing rain',
+  71: 'Slight snow',
+  73: 'Moderate snow',
+  75: 'Heavy snow',
+  77: 'Snow grains',
+  80: 'Slight rain showers',
+  81: 'Moderate rain showers',
+  82: 'Violent rain showers',
+  85: 'Slight snow showers',
+  86: 'Heavy snow showers',
+  95: 'Thunderstorm',
+  96: 'Thunderstorm with slight hail',
+  99: 'Thunderstorm with heavy hail',
+}
+
+function weatherConditionLabel(code) {
+  if (code === null || code === undefined) return 'Condition unavailable'
+  return weatherCodeLabels[code] || `Weather code ${code}`
+}
+
+function isFiniteWeatherValue(value) {
+  return value === null || (typeof value === 'number' && Number.isFinite(value))
+}
+
+function hasWeatherValues(record, fields) {
+  return record
+    && typeof record === 'object'
+    && typeof record.valid_time === 'string'
+    && Number.isFinite(Date.parse(record.valid_time))
+    && fields.every((field) => Object.hasOwn(record, field)
+      && (field === 'weather_code'
+        ? record[field] === null || (Number.isInteger(record[field]) && Number.isFinite(record[field]))
+        : isFiniteWeatherValue(record[field])))
+}
+
+function isWeatherForecastResponse(data) {
+  const isCoordinate = (coordinates) => coordinates
+    && Number.isFinite(coordinates.latitude)
+    && coordinates.latitude >= -90
+    && coordinates.latitude <= 90
+    && Number.isFinite(coordinates.longitude)
+    && coordinates.longitude >= -180
+    && coordinates.longitude <= 180
+    && (coordinates.elevation_m === undefined
+      || coordinates.elevation_m === null
+      || isFiniteWeatherValue(coordinates.elevation_m))
+  const currentFields = [
+    'temperature_2m', 'relative_humidity_2m', 'precipitation', 'rain', 'showers',
+    'weather_code', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m',
+  ]
+  const hourlyFields = [
+    ...currentFields.slice(0, 5), 'precipitation_probability', 'weather_code',
+    ...currentFields.slice(6),
+  ]
+  const dailyFields = [
+    'weather_code', 'temperature_2m_max', 'temperature_2m_min',
+    'precipitation_sum', 'rain_sum', 'showers_sum',
+    'precipitation_probability_max', 'wind_speed_10m_max', 'wind_gusts_10m_max',
+  ]
+  const isUnitsObject = (units, fields) => units
+    && typeof units === 'object'
+    && fields.every((field) => typeof units[field] === 'string')
+
+  return data
+    && typeof data === 'object'
+    && typeof data.provider === 'string'
+    && typeof data.data_product === 'string'
+    && isCoordinate(data.requested_coordinates)
+    && isCoordinate(data.resolved_coordinates)
+    && typeof data.retrieved_at === 'string'
+    && Number.isFinite(Date.parse(data.retrieved_at))
+    && (data.forecast_issued_at === null
+      || (typeof data.forecast_issued_at === 'string' && Number.isFinite(Date.parse(data.forecast_issued_at))))
+    && Number.isFinite(data.cache_age_seconds)
+    && data.cache_age_seconds >= 0
+    && data.units
+    && isUnitsObject(data.units.current, currentFields)
+    && isUnitsObject(data.units.hourly, hourlyFields)
+    && isUnitsObject(data.units.daily, dailyFields)
+    && hasWeatherValues(data.current_conditions, currentFields)
+    && Array.isArray(data.hourly)
+    && data.hourly.every((record) => hasWeatherValues(record, hourlyFields))
+    && Array.isArray(data.daily)
+    && data.daily.every((record) => hasWeatherValues(record, dailyFields))
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isNonNegativeInteger(value) {
+  return Number.isInteger(value) && value >= 0
+}
+
+function isFiniteOrNull(value) {
+  return value === null || (typeof value === 'number' && Number.isFinite(value))
+}
+
+function isIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+function isHistoricalAnalyticsResponse(data) {
+  if (!isRecord(data) || !isRecord(data.provenance) || !isRecord(data.date_coverage)
+    || !isRecord(data.event_duration_statistics)) return false
+
+  const provenance = data.provenance
+  if (typeof provenance.title !== 'string'
+    || !Array.isArray(provenance.creators)
+    || !provenance.creators.every((creator) => typeof creator === 'string')
+    || !Number.isInteger(provenance.publication_year)
+    || typeof provenance.version_doi !== 'string'
+    || typeof provenance.license !== 'string'
+    || typeof provenance.associated_paper_citation !== 'string'
+    || typeof provenance.derived_analytics_notice !== 'string') return false
+
+  const isCountRow = (item) => isRecord(item)
+    && typeof item.category === 'string'
+    && isNonNegativeInteger(item.count)
+  const isPeriodRow = (item) => isRecord(item)
+    && typeof item.period === 'string'
+    && isNonNegativeInteger(item.count)
+  const isSourceRow = (item) => isRecord(item)
+    && typeof item.file_name === 'string'
+    && isNonNegativeInteger(item.rows)
+  const isMissingRow = (item) => isRecord(item)
+    && typeof item.field === 'string'
+    && isNonNegativeInteger(item.count)
+  const isDurationRow = (item) => isRecord(item)
+    && isNonNegativeInteger(item.duration_days)
+    && isNonNegativeInteger(item.count)
+  const isGaugeRow = (item) => {
+    if (!isRecord(item) || typeof item.gauge_id !== 'string'
+      || !(item.station_name === null || typeof item.station_name === 'string')
+      || !isNonNegativeInteger(item.event_count)) return false
+    const coordinatesMissing = item.latitude === null && item.longitude === null
+    const coordinatesPresent = typeof item.latitude === 'number'
+      && Number.isFinite(item.latitude)
+      && item.latitude >= -90
+      && item.latitude <= 90
+      && typeof item.longitude === 'number'
+      && Number.isFinite(item.longitude)
+      && item.longitude >= -180
+      && item.longitude <= 180
+    return coordinatesMissing || coordinatesPresent
+  }
+  const durationStatistics = data.event_duration_statistics
+  const isPrecipitationRow = (item) => isRecord(item)
+    && typeof item.variable === 'string'
+    && item.unit === 'mm'
+    && typeof item.definition === 'string'
+    && isNonNegativeInteger(item.observation_count)
+    && isNonNegativeInteger(item.missing_count)
+    && ['minimum', 'mean', 'median', 'maximum'].every((field) => isFiniteOrNull(item[field]))
+
+  if (!Array.isArray(data.source_row_counts) || !data.source_row_counts.every(isSourceRow)
+    || !isNonNegativeInteger(data.total_gauge_event_records)
+    || !isNonNegativeInteger(data.unique_monitoring_gauges)
+    || !Array.isArray(data.flood_type_counts) || !data.flood_type_counts.every(isCountRow)
+    || !Array.isArray(data.annual_event_start_counts) || !data.annual_event_start_counts.every(isPeriodRow)
+    || !Array.isArray(data.monthly_event_start_counts) || !data.monthly_event_start_counts.every(isPeriodRow)
+    || !Array.isArray(data.event_duration_distribution) || !data.event_duration_distribution.every(isDurationRow)
+    || !isNonNegativeInteger(durationStatistics.observation_count)
+    || !['minimum_days', 'mean_days', 'median_days', 'maximum_days'].every((field) => isFiniteOrNull(durationStatistics[field]))
+    || !Array.isArray(data.gauge_event_counts) || !data.gauge_event_counts.every(isGaugeRow)
+    || !isNonNegativeInteger(data.gauges_without_coordinates)
+    || !Array.isArray(data.missing_value_counts) || !data.missing_value_counts.every(isMissingRow)
+    || !isIsoDate(data.date_coverage.first_event_start_date)
+    || !isIsoDate(data.date_coverage.last_event_start_date)
+    || !isIsoDate(data.date_coverage.last_event_end_date)
+    || !Array.isArray(data.precipitation_statistics) || !data.precipitation_statistics.every(isPrecipitationRow)
+    || !Array.isArray(data.interpretation_notes)
+    || !data.interpretation_notes.every((note) => typeof note === 'string')) return false
+
+  const floodTypeCounts = new Map(data.flood_type_counts.map(({ category, count }) => [category, count]))
+  const gaugeIds = new Set(data.gauge_event_counts.map(({ gauge_id }) => gauge_id))
+  const missingFields = new Set(data.missing_value_counts.map(({ field }) => field))
+  const precipitationVariables = new Set(data.precipitation_statistics.map(({ variable }) => variable))
+  const expectedPrecipitationVariables = Array.from({ length: 10 }, (_, index) => `T${index + 1}d`)
+  const sumCounts = (items) => items.reduce((total, item) => total + item.count, 0)
+  return floodTypeCounts.size === 2
+    && floodTypeCounts.size === data.flood_type_counts.length
+    && floodTypeCounts.has('Flood')
+    && floodTypeCounts.has('Severe Flood')
+    && sumCounts(data.flood_type_counts) === data.total_gauge_event_records
+    && sumCounts(data.annual_event_start_counts) === data.total_gauge_event_records
+    && sumCounts(data.monthly_event_start_counts) === data.total_gauge_event_records
+    && data.gauge_event_counts.length === data.unique_monitoring_gauges
+    && gaugeIds.size === data.gauge_event_counts.length
+    && data.gauge_event_counts.reduce((total, gauge) => total + gauge.event_count, 0) === data.total_gauge_event_records
+    && data.gauge_event_counts.filter((gauge) => gauge.latitude === null).length === data.gauges_without_coordinates
+    && data.event_duration_distribution.reduce((total, item) => total + item.count, 0) === durationStatistics.observation_count
+    && durationStatistics.observation_count <= data.total_gauge_event_records
+    && missingFields.size === data.missing_value_counts.length
+    && missingFields.has('Peak Discharge Q (cumec)')
+    && missingFields.has('Flood Volume (cumec)')
+    && precipitationVariables.size === data.precipitation_statistics.length
+    && expectedPrecipitationVariables.every((variable) => precipitationVariables.has(variable))
+    && data.precipitation_statistics.every((item) => item.observation_count + item.missing_count === data.total_gauge_event_records)
+}
+
+function formatWeatherValue(value, unit, maximumFractionDigits = 1) {
+  if (value === null || value === undefined) return '—'
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(value)}${unit ? ` ${unit}` : ''}`
+}
+
+function formatWeatherTimestamp(value, options = {}) {
+  if (!value) return 'Unavailable'
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'UTC',
+    ...options,
+  }).format(new Date(value))
+}
+
+function formatWeatherDate(value) {
+  if (!value) return 'Unavailable'
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(value))
+}
+
+function WeatherIntelligenceWorkspace() {
+  const [latitude, setLatitude] = useState('')
+  const [longitude, setLongitude] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [validationError, setValidationError] = useState('')
+  const [requestError, setRequestError] = useState(null)
+  const [forecast, setForecast] = useState(null)
+  const [forecastStale, setForecastStale] = useState(false)
+
+  const fetchWeather = async (event) => {
+    event.preventDefault()
+    if (loading) return
+
+    const latitudeValue = Number(latitude)
+    const longitudeValue = Number(longitude)
+    if (!latitude.trim() || !longitude.trim()
+      || !Number.isFinite(latitudeValue) || latitudeValue < -90 || latitudeValue > 90
+      || !Number.isFinite(longitudeValue) || longitudeValue < -180 || longitudeValue > 180) {
+      setValidationError('Enter a latitude from -90 to 90 and a longitude from -180 to 180.')
+      return
+    }
+
+    setValidationError('')
+    setRequestError(null)
+    setForecastStale(Boolean(forecast))
+    setLoading(true)
+    try {
+      const query = new URLSearchParams({
+        latitude: String(latitudeValue),
+        longitude: String(longitudeValue),
+      })
+      const response = await fetch(`http://127.0.0.1:8000/weather?${query}`)
+      let data = null
+      try {
+        data = await response.json()
+      } catch {
+        if (response.ok) {
+          setRequestError({ kind: 'response', message: 'Weather service returned malformed JSON.' })
+          return
+        }
+      }
+
+      if (!response.ok) {
+        const detail = Array.isArray(data?.detail)
+          ? data.detail.map((item) => item.msg).filter(Boolean).join(' ')
+          : data?.detail
+        if (response.status === 422) {
+          setForecastStale(Boolean(forecast))
+          setRequestError({
+            kind: 'validation',
+            message: typeof detail === 'string' ? detail : 'The backend rejected the supplied coordinates.',
+          })
+        } else if ([502, 503, 504].includes(response.status)) {
+          setForecastStale(Boolean(forecast))
+          setRequestError({
+            kind: 'upstream',
+            message: typeof detail === 'string' ? detail : 'Weather provider is unavailable.',
+          })
+        } else {
+          setForecastStale(Boolean(forecast))
+          setRequestError({
+            kind: 'request',
+            message: typeof detail === 'string' ? detail : `Weather request failed (HTTP ${response.status}).`,
+          })
+        }
+        return
+      }
+
+      if (!isWeatherForecastResponse(data)) {
+        setForecastStale(Boolean(forecast))
+        setRequestError({
+          kind: 'response',
+          message: 'Weather service returned an incomplete or invalid forecast response.',
+        })
+        return
+      }
+
+      setForecast(data)
+      setForecastStale(false)
+    } catch {
+      setForecastStale(Boolean(forecast))
+      setRequestError({
+        kind: 'network',
+        message: 'Unable to reach the GeoGuardian weather service. Check the backend connection and try again.',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const current = forecast?.current_conditions
+  const currentUnits = forecast?.units?.current || {}
+
+  return (
+    <section id="weather" className="page-section weather-intelligence-workspace" aria-labelledby="weather-workspace-title">
+      <div className="module-header">
+        <div>
+          <span className="eyebrow">MEMBER 4 · WEATHER INTELLIGENCE</span>
+          <h1 id="weather-workspace-title">Weather Intelligence</h1>
+          <p>Review provider-sourced current conditions and forecasts for an explicit location.</p>
+        </div>
+        <span className="module-status">PROVIDER DATA</span>
+      </div>
+
+      <section className="panel weather-location-panel" aria-labelledby="weather-location-title">
+        <div className="panel-header">
+          <div><span className="eyebrow">LOCATION INPUT</span><h2 id="weather-location-title">Choose coordinates</h2></div>
+        </div>
+        <form className="weather-location-form" onSubmit={fetchWeather} noValidate>
+          <label htmlFor="weather-latitude">Latitude
+            <input id="weather-latitude" type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => { setLatitude(event.target.value); setValidationError('') }} placeholder="-90 to 90" aria-invalid={Boolean(validationError)} />
+          </label>
+          <label htmlFor="weather-longitude">Longitude
+            <input id="weather-longitude" type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => { setLongitude(event.target.value); setValidationError('') }} placeholder="-180 to 180" aria-invalid={Boolean(validationError)} />
+          </label>
+          <button className="inventory-allocation-button" type="submit" disabled={loading}>
+            {loading ? 'Loading forecast…' : forecast ? 'Refresh forecast' : 'Get weather'}
+          </button>
+        </form>
+        {validationError && <p className="weather-form-error" role="alert">{validationError}</p>}
+      </section>
+
+      <p className="weather-safety-notice">
+        Weather values are model-based estimates, not direct local sensor measurements. This information is not an official disaster warning or a validated flood or wildfire prediction. It does not create alerts or dispatch missions.
+      </p>
+
+      {loading && <p className="weather-loading" role="status">Loading weather from the GeoGuardian service…</p>}
+      {requestError && <p className={`weather-request-error weather-request-error-${requestError.kind}`} role="alert">
+        <strong>{requestError.kind === 'validation' ? 'Coordinate validation' : requestError.kind === 'upstream' ? 'Weather provider error' : requestError.kind === 'response' ? 'Invalid weather response' : requestError.kind === 'network' ? 'Connection error' : 'Weather request error'}:</strong> {requestError.message}
+      </p>}
+
+      {forecast && (
+        <div className="weather-forecast-content">
+          {forecastStale && <p className="weather-stale-notice" role="status">
+            Refresh failed or is in progress. The following data is from the previous successful request and remains associated with its displayed coordinates and retrieval time.
+          </p>}
+
+          <section className="panel weather-current-panel" aria-labelledby="weather-current-title">
+            <div className="panel-header">
+              <div><span className="eyebrow">CURRENT CONDITIONS</span><h2 id="weather-current-title">At {formatWeatherTimestamp(current.valid_time)}</h2></div>
+              <span className={`weather-data-badge ${forecastStale ? 'stale' : ''}`}>{forecastStale ? 'STALE DATA' : 'MODEL ESTIMATE'}</span>
+            </div>
+            <div className="weather-current-grid">
+              <article className="weather-temperature-card">
+                <span>Temperature</span>
+                <strong>{formatWeatherValue(current.temperature_2m, currentUnits.temperature_2m)}</strong>
+                <span>{weatherConditionLabel(current.weather_code)}</span>
+              </article>
+              <div className="weather-current-metrics">
+                <div><span>Relative humidity</span><strong>{formatWeatherValue(current.relative_humidity_2m, currentUnits.relative_humidity_2m)}</strong></div>
+                <div><span>Precipitation</span><strong>{formatWeatherValue(current.precipitation, currentUnits.precipitation)}</strong></div>
+                <div><span>Rain</span><strong>{formatWeatherValue(current.rain, currentUnits.rain)}</strong></div>
+                <div><span>Showers</span><strong>{formatWeatherValue(current.showers, currentUnits.showers)}</strong></div>
+                <div><span>Wind speed</span><strong>{formatWeatherValue(current.wind_speed_10m, currentUnits.wind_speed_10m)}</strong></div>
+                <div><span>Wind direction</span><strong>{formatWeatherValue(current.wind_direction_10m, currentUnits.wind_direction_10m)}</strong></div>
+                <div><span>Wind gusts</span><strong>{formatWeatherValue(current.wind_gusts_10m, currentUnits.wind_gusts_10m)}</strong></div>
+              </div>
+            </div>
+          </section>
+
+          <section className="panel weather-hourly-panel" aria-labelledby="weather-hourly-title">
+            <div className="panel-header"><div><span className="eyebrow">HOURLY OUTLOOK</span><h2 id="weather-hourly-title">Hourly forecast</h2></div></div>
+            {forecast.hourly.length > 0
+              ? <div className="weather-table-scroll" tabIndex="0" role="region" aria-label="Hourly forecast table; scroll horizontally to see all columns">
+                <table className="weather-forecast-table">
+                  <thead><tr><th>Valid time (UTC)</th><th>Temperature</th><th>Precipitation</th><th>Precipitation probability</th><th>Wind speed</th></tr></thead>
+                  <tbody>{forecast.hourly.map((hour, index) => (
+                    <tr key={`${hour.valid_time}-${index}`}>
+                      <td>{formatWeatherTimestamp(hour.valid_time)}</td>
+                      <td>{formatWeatherValue(hour.temperature_2m, forecast.units.hourly.temperature_2m)}</td>
+                      <td>{formatWeatherValue(hour.precipitation, forecast.units.hourly.precipitation)}</td>
+                      <td>{formatWeatherValue(hour.precipitation_probability, forecast.units.hourly.precipitation_probability)}</td>
+                      <td>{formatWeatherValue(hour.wind_speed_10m, forecast.units.hourly.wind_speed_10m)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              : <p className="weather-empty-state">No hourly forecast records were returned for this location.</p>}
+            <p className="weather-table-note">Hourly precipitation is the provider’s amount for the preceding hour associated with each valid time.</p>
+          </section>
+
+          <section className="panel weather-daily-panel" aria-labelledby="weather-daily-title">
+            <div className="panel-header"><div><span className="eyebrow">DAILY OUTLOOK</span><h2 id="weather-daily-title">Daily forecast</h2></div></div>
+            {forecast.daily.length > 0
+              ? <div className="weather-daily-grid">{forecast.daily.map((day, index) => (
+                <article className="weather-day-card" key={`${day.valid_time}-${index}`}>
+                  <h3>{formatWeatherDate(day.valid_time)}</h3>
+                  <strong className="weather-day-condition">{weatherConditionLabel(day.weather_code)}</strong>
+                  <div><span>Temperature</span><strong>{formatWeatherValue(day.temperature_2m_min, forecast.units.daily.temperature_2m_min)} – {formatWeatherValue(day.temperature_2m_max, forecast.units.daily.temperature_2m_max)}</strong></div>
+                  <div><span>Precipitation sum</span><strong>{formatWeatherValue(day.precipitation_sum, forecast.units.daily.precipitation_sum)}</strong></div>
+                  <div><span>Precipitation probability</span><strong>{formatWeatherValue(day.precipitation_probability_max, forecast.units.daily.precipitation_probability_max)}</strong></div>
+                  <div><span>Maximum wind speed</span><strong>{formatWeatherValue(day.wind_speed_10m_max, forecast.units.daily.wind_speed_10m_max)}</strong></div>
+                </article>
+              ))}</div>
+              : <p className="weather-empty-state">No daily forecast records were returned for this location.</p>}
+          </section>
+
+          <section className="panel weather-provenance-panel" aria-labelledby="weather-provenance-title">
+            <div className="panel-header"><div><span className="eyebrow">DATA SOURCE & FRESHNESS</span><h2 id="weather-provenance-title">Forecast provenance</h2></div></div>
+            <div className="weather-provenance-grid">
+              <div><span>Provider / product</span><strong>{forecast.provider} · {forecast.data_product}</strong></div>
+              <div><span>Requested coordinates</span><strong>{forecast.requested_coordinates.latitude}, {forecast.requested_coordinates.longitude}</strong></div>
+              <div><span>Provider-resolved coordinates</span><strong>{forecast.resolved_coordinates.latitude}, {forecast.resolved_coordinates.longitude}{forecast.resolved_coordinates.elevation_m !== null && forecast.resolved_coordinates.elevation_m !== undefined ? ` · ${formatWeatherValue(forecast.resolved_coordinates.elevation_m, 'm elevation')}` : ''}</strong></div>
+              <div><span>Retrieved at (UTC)</span><strong>{formatWeatherTimestamp(forecast.retrieved_at)}</strong></div>
+              <div><span>Cache age when returned</span><strong>{formatWeatherValue(forecast.cache_age_seconds, 'seconds')}</strong></div>
+              {forecast.forecast_issued_at && <div><span>Forecast issue time (UTC)</span><strong>{formatWeatherTimestamp(forecast.forecast_issued_at)}</strong></div>}
+            </div>
+            <p className="weather-attribution">
+              Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo.com</a>.
+              Licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>.
+            </p>
+          </section>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function formatHistoricalNumber(value, maximumFractionDigits = 1) {
+  if (value === null || value === undefined) return 'Not available'
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(value)
+}
+
+function HistoricalBarChart({ title, eyebrow, items, labelField, valueField, emptyMessage, scrollable = false, scrollLabel }) {
+  const maximum = Math.max(1, ...items.map((item) => item[valueField]))
+  const rows = items.map((item) => {
+    const value = item[valueField]
+    const label = item[labelField]
+    return <div className="historical-bar-row" key={label} role="listitem" aria-label={`${label}: ${formatHistoricalNumber(value, 0)} gauge-event records`}>
+      <span className="historical-bar-label">{label}</span>
+      <span className="historical-bar-track" aria-hidden="true">
+        <span className={`historical-bar-fill ${label === 'Severe Flood' ? 'severe' : ''}`} style={{ width: `${(value / maximum) * 100}%` }} />
+      </span>
+      <strong>{formatHistoricalNumber(value, 0)}</strong>
+    </div>
+  })
+
+  return (
+    <section className="panel historical-panel" aria-label={title}>
+      <div className="panel-header"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div></div>
+      {items.length > 0
+        ? <div
+          className={`historical-bar-chart ${scrollable ? 'scrollable' : ''}`}
+          role={scrollable ? 'region' : 'list'}
+          aria-label={scrollable ? scrollLabel || `${title} counts` : undefined}
+          tabIndex={scrollable ? 0 : undefined}
+        >
+          {scrollable ? <div className="historical-bar-chart-list" role="list">{rows}</div> : rows}
+        </div>
+        : <p className="historical-empty-state" role="status">{emptyMessage}</p>}
+    </section>
+  )
+}
+
+function HistoricalGaugeMap({ gauges, gaugesWithoutCoordinates }) {
+  const mappedGauges = gauges.filter((gauge) => gauge.latitude !== null && gauge.longitude !== null)
+
+  return (
+    <section className="panel historical-panel" aria-labelledby="historical-gauge-map-title">
+      <div className="panel-header"><div><span className="eyebrow">MONITORING NETWORK</span><h2 id="historical-gauge-map-title">Gauge locations</h2></div></div>
+      <p className="historical-panel-note">Markers represent monitoring gauges with published coordinates—not flood locations, affected areas, or flood extents.</p>
+      {mappedGauges.length > 0
+        ? <div className="historical-gauge-map">
+          <MapContainer
+            center={[
+              mappedGauges.reduce((sum, gauge) => sum + gauge.latitude, 0) / mappedGauges.length,
+              mappedGauges.reduce((sum, gauge) => sum + gauge.longitude, 0) / mappedGauges.length,
+            ]}
+            zoom={4}
+            style={{ height: '360px', width: '100%' }}
+            scrollWheelZoom={false}
+          >
+            <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+            {mappedGauges.map((gauge) => (
+              <CircleMarker
+                key={gauge.gauge_id}
+                center={[gauge.latitude, gauge.longitude]}
+                radius={6}
+                pathOptions={{ color: '#176e69', fillColor: '#35a49b', fillOpacity: 0.8 }}
+              >
+                <Popup>
+                  <strong>{gauge.station_name || 'Station name unavailable'}</strong>
+                  <div>Gauge ID: {gauge.gauge_id}</div>
+                  <div>Gauge-event records: {formatHistoricalNumber(gauge.event_count, 0)}</div>
+                </Popup>
+              </CircleMarker>
+            ))}
+          </MapContainer>
+        </div>
+        : <p className="historical-empty-state" role="status">No gauge coordinates are available to map. Locations are not inferred.</p>}
+      <p className="historical-panel-note">{formatHistoricalNumber(gaugesWithoutCoordinates, 0)} monitoring {gaugesWithoutCoordinates === 1 ? 'gauge has' : 'gauges have'} no coordinates and {gaugesWithoutCoordinates === 1 ? 'is' : 'are'} omitted from this map. Locations are not inferred.</p>
+      <details className="historical-gauge-list">
+        <summary>Browse all monitoring gauges ({formatHistoricalNumber(gauges.length, 0)})</summary>
+        <p className="historical-panel-note">This list provides gauge details without requiring interaction with the map.</p>
+        <div className="historical-table-scroll" tabIndex="0" role="region" aria-label="Monitoring gauge details">
+          <table className="historical-table historical-gauge-table" aria-label="Monitoring gauges and gauge-event counts">
+            <thead><tr><th scope="col">Station name</th><th scope="col">Gauge ID</th><th scope="col">Gauge-event records</th><th scope="col">Latitude</th><th scope="col">Longitude</th></tr></thead>
+            <tbody>{gauges.map((gauge) => (
+              <tr key={gauge.gauge_id}>
+                <th scope="row">{gauge.station_name || 'Station name unavailable'}</th>
+                <td>{gauge.gauge_id}</td>
+                <td>{formatHistoricalNumber(gauge.event_count, 0)}</td>
+                <td>{formatHistoricalNumber(gauge.latitude, 4)}</td>
+                <td>{formatHistoricalNumber(gauge.longitude, 4)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  )
+}
+
+function HistoricalAnalyticsWorkspace({ active }) {
+  const [analytics, setAnalytics] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const initialRequestStarted = useRef(false)
+
+  const loadAnalytics = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const response = await fetch(`${API_BASE_URL}/analytics/historical`)
+      if (!response.ok) {
+        throw new Error(response.status === 503
+          ? 'The historical dataset could not be loaded or did not pass validation.'
+          : `Historical analytics request failed (HTTP ${response.status}).`)
+      }
+
+      let data
+      try {
+        data = await response.json()
+      } catch {
+        throw new Error('The historical analytics service returned malformed JSON.')
+      }
+      if (!isHistoricalAnalyticsResponse(data)) {
+        throw new Error('The historical analytics response is incomplete or inconsistent.')
+      }
+
+      setAnalytics(data)
+    } catch (requestError) {
+      setError(requestError instanceof TypeError
+        ? 'Unable to reach the GeoGuardian historical analytics service.'
+        : requestError instanceof Error
+          ? requestError.message
+          : 'Historical analytics could not be loaded.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!active || initialRequestStarted.current) return
+    initialRequestStarted.current = true
+    void loadAnalytics()
+  }, [active, loadAnalytics])
+
+  const floodCounts = analytics?.flood_type_counts || []
+  const floodCount = floodCounts.find((item) => item.category === 'Flood')?.count
+  const severeFloodCount = floodCounts.find((item) => item.category === 'Severe Flood')?.count
+  const coverage = analytics?.date_coverage
+
+  return (
+    <section id="historical-analytics" className="page-section historical-analytics-workspace" aria-labelledby="historical-analytics-title">
+      <div className="module-header historical-module-header">
+        <div>
+          <span className="eyebrow">MEMBER 4 · HISTORICAL DISASTER ANALYTICS</span>
+          <h1 id="historical-analytics-title">Historical Analytics</h1>
+          <p>Source-backed descriptive analysis of INDOFLOODS gauge-event records.</p>
+        </div>
+        <div className="historical-header-actions">
+          <span className="module-status">DESCRIPTIVE DATA ONLY</span>
+          <button className="inventory-allocation-button" type="button" onClick={() => void loadAnalytics()} disabled={loading}>
+            {loading ? 'Loading…' : analytics ? 'Refresh data' : 'Retry'}
+          </button>
+        </div>
+      </div>
+
+      <p className="historical-safety-notice">
+        Historical analytics are descriptive, not live prediction or early warning. They do not create alerts, missions, or resource assignments. The dataset does not provide affected population, flood extent, or predictive geographic risk.
+      </p>
+
+      {loading && <p className="historical-loading" role="status">
+        {analytics ? 'Refreshing historical analytics…' : 'Loading historical analytics from the GeoGuardian service…'}
+      </p>}
+      {error && <p className="historical-error" role="alert">
+        <strong>Historical analytics unavailable:</strong> {error}
+        {analytics && ' Previously loaded data remains displayed.'}
+      </p>}
+      {!analytics && !loading && error && <div className="historical-retry-panel">
+        <p>No analytics are displayed until a valid response is available.</p>
+        <button className="inventory-allocation-button" type="button" onClick={() => void loadAnalytics()}>Retry</button>
+      </div>}
+
+      {analytics && <>
+        <div className="historical-summary-grid" aria-label="Historical analytics summary">
+          <article className="historical-summary-card"><span>Total gauge-event records</span><strong>{formatHistoricalNumber(analytics.total_gauge_event_records, 0)}</strong><small>Event records at monitoring gauges; not unique disasters</small></article>
+          <article className="historical-summary-card"><span>Flood records</span><strong>{formatHistoricalNumber(floodCount, 0)}</strong><small>Source Flood Type category</small></article>
+          <article className="historical-summary-card"><span>Severe Flood records</span><strong>{formatHistoricalNumber(severeFloodCount, 0)}</strong><small>Source threshold category, not damage severity</small></article>
+          <article className="historical-summary-card"><span>Monitoring gauges</span><strong>{formatHistoricalNumber(analytics.unique_monitoring_gauges, 0)}</strong><small>Open gauges represented by event records</small></article>
+          <article className="historical-summary-card historical-coverage-card"><span>Historical date coverage</span><strong>{coverage.first_event_start_date} – {coverage.last_event_start_date}</strong><small>Last event end date: {coverage.last_event_end_date}</small></article>
+        </div>
+
+        {analytics.total_gauge_event_records === 0 && <p className="historical-empty-state" role="status">No gauge-event records are available in this response.</p>}
+
+        <div className="historical-analysis-grid">
+          <HistoricalBarChart
+            title="Flood-type records"
+            eyebrow="CATEGORY COUNTS"
+            items={analytics.flood_type_counts}
+            labelField="category"
+            valueField="count"
+            emptyMessage="No flood-type counts were returned."
+          />
+          <HistoricalBarChart
+            title="Annual event-start records"
+            eyebrow="YEARLY TREND"
+            items={analytics.annual_event_start_counts}
+            labelField="period"
+            valueField="count"
+            emptyMessage="No annual event-start counts were returned."
+            scrollable
+            scrollLabel="Annual historical event counts"
+          />
+          <div className="historical-full-width">
+            <HistoricalBarChart
+              title="Monthly event-start records"
+              eyebrow="MONTHLY TREND"
+              items={analytics.monthly_event_start_counts}
+              labelField="period"
+              valueField="count"
+              emptyMessage="No monthly event-start counts were returned."
+              scrollable
+              scrollLabel="Monthly historical event counts"
+            />
+          </div>
+          <div className="historical-full-width">
+            <HistoricalGaugeMap gauges={analytics.gauge_event_counts} gaugesWithoutCoordinates={analytics.gauges_without_coordinates} />
+          </div>
+          <section className="panel historical-panel historical-full-width" aria-labelledby="historical-precipitation-title">
+            <div className="panel-header"><div><span className="eyebrow">PRECIPITATION CONTEXT</span><h2 id="historical-precipitation-title">Historical precipitation summaries</h2></div></div>
+            <p className="historical-panel-note">These are historical dataset summaries in millimetres (mm), not forecasts, warning thresholds, or live precipitation measurements.</p>
+            {analytics.precipitation_statistics.length > 0
+              ? <div className="historical-table-scroll" tabIndex="0" role="region" aria-label="Historical precipitation summaries">
+                <table className="historical-table">
+                  <thead><tr><th>Variable</th><th>Definition</th><th>Mean (mm)</th><th>Median (mm)</th><th>Observations</th><th>Missing</th></tr></thead>
+                  <tbody>{analytics.precipitation_statistics.map((item) => (
+                    <tr key={item.variable}>
+                      <th scope="row">{item.variable}</th>
+                      <td>{item.definition}</td>
+                      <td>{formatHistoricalNumber(item.mean)}</td>
+                      <td>{formatHistoricalNumber(item.median)}</td>
+                      <td>{formatHistoricalNumber(item.observation_count, 0)}</td>
+                      <td>{formatHistoricalNumber(item.missing_count, 0)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              : <p className="historical-empty-state" role="status">No precipitation summaries were returned.</p>}
+          </section>
+          <section className="panel historical-panel" aria-labelledby="historical-missing-title">
+            <div className="panel-header"><div><span className="eyebrow">DATA QUALITY</span><h2 id="historical-missing-title">Missing source values</h2></div></div>
+            {analytics.missing_value_counts.length > 0
+              ? <div className="historical-table-scroll" tabIndex="0" role="region" aria-label="Missing value counts">
+                <table className="historical-table historical-missing-table">
+                  <thead><tr><th>Source field</th><th>Missing values</th></tr></thead>
+                  <tbody>{analytics.missing_value_counts.map((item) => (
+                    <tr key={item.field} className={item.field === 'Peak Discharge Q (cumec)' || item.field === 'Flood Volume (cumec)' ? 'historical-important-field' : ''}>
+                      <th scope="row">{item.field}</th><td>{formatHistoricalNumber(item.count, 0)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              : <p className="historical-empty-state" role="status">No missing-value counts were returned.</p>}
+            <p className="historical-panel-note">Missing values are reported as missing; they are not imputed or treated as zero. Flood Volume (cumec) is not summarized because its definition and unit are ambiguous.</p>
+          </section>
+          <section className="panel historical-panel" aria-labelledby="historical-provenance-title">
+            <div className="panel-header"><div><span className="eyebrow">SOURCE & ATTRIBUTION</span><h2 id="historical-provenance-title">Dataset provenance</h2></div></div>
+            <dl className="historical-provenance-list">
+              <div><dt>Dataset</dt><dd>{analytics.provenance.title}</dd></div>
+              <div><dt>Creators</dt><dd>{analytics.provenance.creators.join(', ')}</dd></div>
+              <div><dt>Publication year</dt><dd>{analytics.provenance.publication_year}</dd></div>
+              <div><dt>Dataset version / DOI</dt><dd>INDOFLOODS v1.0 · <a href={`https://doi.org/${encodeURIComponent(analytics.provenance.version_doi)}`} target="_blank" rel="noreferrer">{analytics.provenance.version_doi}</a></dd></div>
+              <div><dt>License</dt><dd>{analytics.provenance.license}</dd></div>
+              <div><dt>Associated publication</dt><dd>{analytics.provenance.associated_paper_citation}</dd></div>
+            </dl>
+            <p className="historical-panel-note">{analytics.provenance.derived_analytics_notice}</p>
+            <h3 className="historical-subheading">Released source files</h3>
+            {analytics.source_row_counts.length > 0
+              ? <ul className="historical-source-list">{analytics.source_row_counts.map((item) => <li key={item.file_name}><span>{item.file_name}</span><strong>{formatHistoricalNumber(item.rows, 0)} rows</strong></li>)}</ul>
+              : <p className="historical-empty-state">No source-file row counts were returned.</p>}
+          </section>
+          <section className="panel historical-panel historical-full-width" aria-labelledby="historical-limitations-title">
+            <div className="panel-header"><div><span className="eyebrow">INTERPRETATION & LIMITATIONS</span><h2 id="historical-limitations-title">Read before interpreting</h2></div></div>
+            <ul className="historical-limitations-list">
+              {analytics.interpretation_notes.map((note, index) => <li key={`${index}-${note}`}>{note}</li>)}
+              <li>Historical analysis is descriptive only—not a live prediction, early warning, or operational trigger.</li>
+              <li>No affected population, flood extent, or predictive geographic risk is available from these analytics.</li>
+            </ul>
+          </section>
+        </div>
+      </>}
+    </section>
+  )
+}
+
+function hasValidIncidentCoordinates(latitude, longitude) {
+  return Number.isFinite(latitude)
+    && latitude >= -90
+    && latitude <= 90
+    && Number.isFinite(longitude)
+    && longitude >= -180
+    && longitude <= 180
+    && (latitude !== 0 || longitude !== 0)
+}
 
 const acceptedImageTypes = new Set(['image/jpeg', 'image/png', 'image/tiff', 'image/geotiff'])
 
@@ -55,6 +840,7 @@ function ModuleHeader({ moduleId }) {
     vehicles: ['FLEET OPERATIONS', 'Monitor vehicle readiness, location, and mission status.'],
     shelters: ['EVACUATION NETWORK', 'Coordinate shelter capacity and evacuation support.'],
     allocation: ['RESOURCE CONTROL', 'Recommend, allocate, release, or cancel mission resources.'],
+    'tactical-copilot': ['AI-ASSISTED REVIEW', 'Review an advisory priority suggestion before operator-controlled deployment.'],
   }
   const [eyebrow, description] = headers[moduleId] || ['OPERATIONS', 'Manage emergency response operations.']
   return <section className="module-header"><div><span className="eyebrow">{eyebrow}</span><h1>{item?.label}</h1><p>{description}</p></div><span className="module-status"><i className="pulse-dot" /> ACTIVE WORKSPACE</span></section>
@@ -64,14 +850,15 @@ function MetricCard({ label, value, detail, icon, tone }) {
   return <article className="metric-card"><div className={`metric-icon ${tone}`}><Icon>{icon}</Icon></div><div className="metric-copy"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div><span className="metric-trend">↗</span></article>
 }
 
-function MissionStatusPanel({ ranking, loading, error, updatingId, operationInProgress, feedback, onRefresh, onStatusChange }) {
+function MissionStatusPanel({ ranking, loading, error, updatingId, operationInProgress, feedback, onRefresh, onStatusChange, onNavigate, limit, readOnly = false }) {
   const rankedMissions = ranking?.missions || []
+  const visibleMissions = limit ? rankedMissions.slice(0, limit) : rankedMissions
   return <section className="panel missions-panel" aria-labelledby="active-missions-title">
     <div className="panel-header"><div><span className="eyebrow">MISSION CONTROL</span><h2 id="active-missions-title">Ranked Missions</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh ranking'}</button></div>
     {feedback && <span className={`inventory-feedback inventory-feedback-${feedback.type}`} role={feedback.type === 'error' ? 'alert' : 'status'}>{feedback.message}</span>}
     <p className="recommendation-copy">{ranking?.risk_data_available ? 'Integrated disaster risk scores rank first; assigned priority is a separate mission field.' : 'Disaster risk is unassessed: ranking uses assigned priority, status, mission age, then mission ID. Assigned priority is shown separately.'}</p>
     {ranking?.missing_risk_disaster_ids?.length > 0 && <span className="muted ranking-risk-gap">Risk unavailable for: {ranking.missing_risk_disaster_ids.join(', ')}</span>}
-    <div className="mission-list">{loading && <span className="muted">Loading ranked missions...</span>}{error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}{!loading && !error && rankedMissions.length === 0 && <span className="muted">No missions found.</span>}{!loading && !error && rankedMissions.map((entry) => {
+    <div className="mission-list">{loading && <span className="muted">Loading ranked missions...</span>}{error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}{!loading && !error && rankedMissions.length === 0 && <span className="muted">No missions found.</span>}{!loading && !error && visibleMissions.map((entry) => {
       const mission = entry.mission
       const priority = mission.priority || 'MEDIUM'
       const tone = priority.toLowerCase()
@@ -85,10 +872,11 @@ function MissionStatusPanel({ ranking, loading, error, updatingId, operationInPr
           <span className="muted">Team {mission.team_id} · Destination {mission.destination_latitude}, {mission.destination_longitude}</span>
           {entry.disaster_risk_score !== null && <span className="mission-risk-score">DISASTER RISK SCORE: {entry.disaster_risk_score}/100</span>}
         </div>
-        {isUpdating ? <span className="muted" role="status">Updating...</span> : actions.map((action) => <button className="text-button" type="button" onClick={() => onStatusChange(mission.mission_id, action.status)} disabled={Boolean(updatingId) || operationInProgress} key={action.status}>{action.label}</button>)}
-        {actions.length === 0 && !isUpdating && <span className="muted terminal-mission-status">Terminal</span>}
+        {isUpdating ? <span className="muted" role="status">Updating...</span> : readOnly ? <button className="text-button" type="button" onClick={() => onNavigate('missions')}>Manage mission →</button> : actions.map((action) => <button className="text-button" type="button" onClick={() => onStatusChange(mission.mission_id, action.status)} disabled={Boolean(updatingId) || operationInProgress} key={action.status}>{action.label}</button>)}
+        {actions.length === 0 && !isUpdating && !readOnly && <span className="muted terminal-mission-status">Terminal</span>}
       </article>
     })}</div>
+    {!loading && !error && limit && rankedMissions.length > limit && <span className="muted">Showing the top {limit} of {rankedMissions.length} ranked missions. Open Missions for the full list.</span>}
   </section>
 }
 
@@ -100,7 +888,7 @@ const resourceTypes = [
   'TEMPORARY_SHELTER_SUPPLIES',
 ]
 
-function RecommendedResources({ missions, missionId, quantity, latitude, longitude, resourceType, onMissionChange, onQuantityChange, onLatitudeChange, onLongitudeChange, onResourceTypeChange, onRecommend, loading, operationInProgress, error, resources, recommendationContext }) {
+function RecommendedResources({ missions, missionId, quantity, latitude, longitude, resourceType, disasterId, disasterType, severity, onMissionChange, onQuantityChange, onLatitudeChange, onLongitudeChange, onResourceTypeChange, onDisasterIdChange, onDisasterTypeChange, onSeverityChange, onRecommend, loading, operationInProgress, error, resources, recommendationContext }) {
   return (
     <section className="panel recommendation-panel" aria-labelledby="recommended-resources-title">
       <div className="panel-header"><div><span className="eyebrow">READ-ONLY ROUTING</span><h2 id="recommended-resources-title">Recommended Resources</h2></div><span className="recommendation-status">{resources.length ? `${resources.length} ranked` : 'Awaiting query'}</span></div>
@@ -108,8 +896,13 @@ function RecommendedResources({ missions, missionId, quantity, latitude, longitu
       <form className="recommendation-controls" onSubmit={(event) => { event.preventDefault(); onRecommend() }}>
         <label htmlFor="recommendation-mission">Mission (optional)<select id="recommendation-mission" value={missionId} onChange={(event) => onMissionChange(event.target.value)}><option value="">Search by location</option>{missions.map((mission) => <option value={mission.mission_id} key={mission.mission_id}>{mission.mission_id} · {mission.disaster_id} · {mission.status}</option>)}</select></label>
         <label htmlFor="recommendation-quantity">Minimum quantity<input id="recommendation-quantity" type="number" min="1" step="1" value={quantity} onChange={(event) => onQuantityChange(event.target.value)} /></label>
-        <label htmlFor="recommendation-latitude">Latitude<input id="recommendation-latitude" type="number" step="any" min="-90" max="90" value={latitude} disabled={Boolean(missionId)} onChange={(event) => onLatitudeChange(event.target.value)} /></label>
-        <label htmlFor="recommendation-longitude">Longitude<input id="recommendation-longitude" type="number" step="any" min="-180" max="180" value={longitude} disabled={Boolean(missionId)} onChange={(event) => onLongitudeChange(event.target.value)} /></label>
+        {!missionId && <>
+          <label htmlFor="recommendation-disaster-id">Verified disaster ID<input id="recommendation-disaster-id" value={disasterId} required onChange={(event) => onDisasterIdChange(event.target.value)} /></label>
+          <label htmlFor="recommendation-disaster-type">Disaster type<input id="recommendation-disaster-type" value={disasterType} required onChange={(event) => onDisasterTypeChange(event.target.value)} /></label>
+          <label htmlFor="recommendation-severity">Severity (1–5)<input id="recommendation-severity" type="number" min="1" max="5" step="1" value={severity} required onChange={(event) => onSeverityChange(event.target.value)} /></label>
+          <label htmlFor="recommendation-latitude">Verified latitude<input id="recommendation-latitude" type="number" step="any" min="-90" max="90" value={latitude} required onChange={(event) => onLatitudeChange(event.target.value)} /></label>
+          <label htmlFor="recommendation-longitude">Verified longitude<input id="recommendation-longitude" type="number" step="any" min="-180" max="180" value={longitude} required onChange={(event) => onLongitudeChange(event.target.value)} /></label>
+        </>}
         <label htmlFor="recommendation-type">Type filter<select id="recommendation-type" value={resourceType} onChange={(event) => onResourceTypeChange(event.target.value)}><option value="">Any type</option>{resourceTypes.map((type) => <option value={type} key={type}>{type.replaceAll('_', ' ')}</option>)}</select></label>
         <button className="inventory-allocation-button" type="submit" disabled={loading || operationInProgress}>{loading ? 'Searching...' : missionId ? 'Recommend for mission' : 'Find resources'}</button>
       </form>
@@ -151,7 +944,7 @@ function MissionOperationsWorkflow({ missions, selectedMissionId, onMissionChang
     { title: 'Assess requirements', detail: 'Choose quantities explicitly; assessment is read-only.', section: 'resources' },
     { title: 'Review recommendations', detail: 'Inspect nearby eligible inventory without reserving it.', section: 'resources' },
     { title: 'Allocate resources', detail: 'Commit selected inventory to this mission.', section: 'allocation' },
-    { title: 'Track status & history', detail: 'Update lifecycle status and review allocation records.', section: 'dashboard', secondarySection: 'allocation' },
+    { title: 'Track status & history', detail: 'Update lifecycle status and review allocation records.', section: 'missions', secondarySection: 'allocation' },
   ]
 
   return (
@@ -192,8 +985,8 @@ function NearestHospital({ latitude, longitude, onLatitudeChange, onLongitudeCha
       <div className="panel-header"><div><span className="eyebrow">MEDICAL DISPATCH</span><h2 id="nearest-hospital-title">Nearest Hospital</h2></div><span className="recommendation-status">{result ? 'Hospital located' : 'Ready to search'}</span></div>
       <p className="recommendation-copy">Locate the closest hospital to a disaster or response location.</p>
       <form className="nearest-hospital-controls" onSubmit={(event) => { event.preventDefault(); onFind() }}>
-        <label htmlFor="nearest-hospital-latitude">Disaster latitude<input id="nearest-hospital-latitude" type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => onLatitudeChange(event.target.value)} /></label>
-        <label htmlFor="nearest-hospital-longitude">Disaster longitude<input id="nearest-hospital-longitude" type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => onLongitudeChange(event.target.value)} /></label>
+        <label htmlFor="nearest-hospital-latitude">Verified latitude<input id="nearest-hospital-latitude" type="number" step="any" min="-90" max="90" value={latitude} required onChange={(event) => onLatitudeChange(event.target.value)} /></label>
+        <label htmlFor="nearest-hospital-longitude">Verified longitude<input id="nearest-hospital-longitude" type="number" step="any" min="-180" max="180" value={longitude} required onChange={(event) => onLongitudeChange(event.target.value)} /></label>
         <button className="inventory-allocation-button" type="submit" disabled={loading}>{loading ? 'Searching...' : 'Find nearest hospital'}</button>
       </form>
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
@@ -204,14 +997,178 @@ function NearestHospital({ latitude, longitude, onLatitudeChange, onLongitudeCha
   )
 }
 
-function AvailableRescueTeams({ teams, loading, error, onRefresh }) {
+function AvailableRescueTeams({ teams, loading, error, onRefresh, latitude, longitude, searched, onLatitudeChange, onLongitudeChange }) {
   return (
     <section className="panel available-teams-panel" aria-labelledby="available-teams-title">
-      <div className="panel-header"><div><span className="eyebrow">FIELD PERSONNEL</span><h2 id="available-teams-title">Available Rescue Teams</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh teams'}</button></div>
+      <div className="panel-header"><div><span className="eyebrow">FIELD PERSONNEL</span><h2 id="available-teams-title">Available Rescue Teams</h2></div></div>
+      <p className="recommendation-copy">Enter verified incident coordinates to search team availability. No response location is assumed.</p>
+      <form className="team-search-controls" onSubmit={(event) => { event.preventDefault(); onRefresh() }}>
+        <label htmlFor="team-search-latitude">Incident latitude<input id="team-search-latitude" type="number" step="any" min="-90" max="90" value={latitude} required onChange={(event) => onLatitudeChange(event.target.value)} /></label>
+        <label htmlFor="team-search-longitude">Incident longitude<input id="team-search-longitude" type="number" step="any" min="-180" max="180" value={longitude} required onChange={(event) => onLongitudeChange(event.target.value)} /></label>
+        <button className="inventory-allocation-button" type="submit" disabled={loading}>{loading ? 'Searching...' : 'Find available teams'}</button>
+      </form>
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
-      {loading && <span className="muted">Loading available rescue teams...</span>}
-      {!loading && !error && teams.length === 0 && <span className="muted">No available rescue teams found near the response center.</span>}
+      {loading && <span className="muted" role="status">Loading available rescue teams...</span>}
+      {!loading && !error && !searched && <span className="muted">Search a verified incident location to load team availability.</span>}
+      {!loading && !error && searched && teams.length === 0 && <span className="muted">No available rescue teams were returned for this location.</span>}
       {!loading && !error && teams.length > 0 && <div className="available-team-list">{teams.map((team) => <article className="available-team-card" key={team.team_id}><div className="available-team-summary"><div className="avatar">{(team.name || 'Team').split(' ').map((part) => part[0]).join('').slice(0, 2)}</div><div className="compact-main"><strong>{team.name}</strong><span>{team.team_id} · {team.team_type}</span></div><span className="availability"><i />{team.availability}</span></div><div className="available-team-details">{Object.entries(team).map(([field, value]) => <div key={field}><small>{field.replaceAll('_', ' ')}</small><strong>{Array.isArray(value) ? value.join(' · ') || 'None' : value === null ? 'None' : String(value)}</strong></div>)}</div></article>)}</div>}
+    </section>
+  )
+}
+
+function NearestVehicleSearch({ latitude, longitude, onLatitudeChange, onLongitudeChange, onFind, loading, error, result }) {
+  return <section className="panel nearest-vehicle-panel" aria-labelledby="nearest-vehicle-title">
+    <div className="panel-header"><div><span className="eyebrow">FLEET DISPATCH</span><h2 id="nearest-vehicle-title">Find Nearest Available Vehicle</h2></div></div>
+    <p className="recommendation-copy">Search with operator-confirmed coordinates. The result is supplied by the backend and is not a route or dispatch authorization.</p>
+    <form className="nearest-hospital-controls" onSubmit={(event) => { event.preventDefault(); onFind() }}>
+      <label htmlFor="nearest-vehicle-latitude">Latitude<input id="nearest-vehicle-latitude" type="number" step="any" min="-90" max="90" value={latitude} required onChange={(event) => onLatitudeChange(event.target.value)} /></label>
+      <label htmlFor="nearest-vehicle-longitude">Longitude<input id="nearest-vehicle-longitude" type="number" step="any" min="-180" max="180" value={longitude} required onChange={(event) => onLongitudeChange(event.target.value)} /></label>
+      <button className="inventory-allocation-button" type="submit" disabled={loading}>{loading ? 'Searching...' : 'Find nearest vehicle'}</button>
+    </form>
+    {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
+    {loading && <span className="muted" role="status">Searching available vehicles...</span>}
+    {result && !loading && !error && <div className="nearest-hospital-result"><strong>{result.registration_number}</strong><div className="hospital-detail-grid"><div><small>VEHICLE TYPE</small><strong>{result.vehicle_type}</strong></div><div><small>STATUS</small><strong>{result.status}</strong></div><div><small>CAPACITY</small><strong>{result.capacity}</strong></div><div><small>ASSIGNED MISSION</small><strong>{result.assigned_mission_id || 'Unassigned'}</strong></div><div><small>LOCATION</small><strong>{result.latitude}, {result.longitude}</strong></div></div></div>}
+  </section>
+}
+
+function ObjectDetectionPanel({ assetId, latitude, longitude, location, onLatitudeChange, onLongitudeChange, onLocationChange, onDetect, loading, error, modelUnavailable }) {
+  return (
+    <section className="panel object-detection-panel" aria-labelledby="object-detection-title">
+      <div className="panel-header"><div><span className="eyebrow">YOLO OBJECT DETECTION</span><h2 id="object-detection-title">Detect objects in uploaded image</h2></div></div>
+      {modelUnavailable && <p className="detection-model-warning" role="alert">The object-detection model is unavailable. Check the backend YOLO model configuration and try again. Image classification is a separate workflow and is not a substitute for object detection.</p>}
+      <p className="recommendation-copy">This panel returns generic object detections from the uploaded image. Image-level classification is separate and appears in the upload workflow above.</p>
+      {assetId
+        ? <p className="recommendation-copy">Using the uploaded image asset <strong>{assetId}</strong>.</p>
+        : <p className="muted">Upload an image above before requesting object detection.</p>}
+      <form className="object-detection-controls" onSubmit={(event) => { event.preventDefault(); onDetect() }}>
+        <label htmlFor="detection-incident-latitude">Incident latitude (optional)<input id="detection-incident-latitude" type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => onLatitudeChange(event.target.value)} placeholder="-90 to 90" /></label>
+        <label htmlFor="detection-incident-longitude">Incident longitude (optional)<input id="detection-incident-longitude" type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => onLongitudeChange(event.target.value)} placeholder="-180 to 180" /></label>
+        <label className="detection-location-label" htmlFor="detection-location">Location label (optional)<input id="detection-location" type="text" maxLength="160" value={location} onChange={(event) => onLocationChange(event.target.value)} placeholder="Operator-provided location description" /></label>
+        <button className="inventory-allocation-button" type="submit" disabled={!assetId || loading}>{loading ? 'Running object detection...' : 'Run object detection'}</button>
+      </form>
+      {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
+    </section>
+  )
+}
+
+function DetectionIncidentDetails({ incident, coordinatesSupplied, onPrepareMission, disasterId, onDisasterIdChange }) {
+  const display = (value) => value === undefined || value === null
+    ? 'Not returned'
+    : Array.isArray(value) ? value.length ? value.join(', ') : 'None returned' : String(value)
+  const formatCoordinate = (value) => Number.isFinite(value) ? value.toFixed(2) : display(value)
+  const hasValidOperatorCoordinates = coordinatesSupplied
+    && hasValidIncidentCoordinates(incident.coordinates?.lat, incident.coordinates?.lng)
+  const unclassified = incident.disaster === 'Unclassified objects detected'
+  const coordinateLabel = coordinatesSupplied === true
+    ? 'OPERATOR-SUPPLIED INCIDENT COORDINATES'
+    : coordinatesSupplied === false
+      ? 'BACKEND-RETURNED COORDINATES (NOT OPERATOR-SUPPLIED)'
+      : 'STORED RESPONSE COORDINATES (SOURCE NOT RECORDED)'
+
+  return (
+    <div className="detection-incident-details">
+      <div className="detection-result-grid">
+        <div><small>INCIDENT ID</small><strong>{display(incident.incident_id)}</strong></div>
+        <div className={unclassified ? 'detection-unclassified-result' : ''}><small>{unclassified ? 'INFORMATION ONLY · NOT A CONFIRMED DISASTER' : 'DISASTER'}</small><strong>{display(incident.disaster)}</strong></div>
+        <div><small>CONFIDENCE</small><strong>{Number.isFinite(incident.confidence) ? `${(incident.confidence * 100).toFixed(2)}%` : 'Not returned'}</strong></div>
+        <div><small>AFFECTED AREA (SQ KM)</small><strong>{display(incident.affected_area_sqkm)}</strong></div>
+        <div><small>DAMAGED BUILDINGS</small><strong>{display(incident.damaged_buildings)}</strong></div>
+        <div><small>DAMAGED ROADS</small><strong>{display(incident.damaged_roads)}</strong></div>
+        <div><small>DAMAGED BRIDGES</small><strong>{display(incident.damaged_bridges)}</strong></div>
+        <div><small>LOCATION LABEL</small><strong>{display(incident.location)}</strong></div>
+        <div className="detection-coordinate-summary">
+          <small>{coordinateLabel}</small>
+          <strong>{formatCoordinate(incident.coordinates?.lat)}, {formatCoordinate(incident.coordinates?.lng)}</strong>
+          {coordinatesSupplied === false && <span>Coordinates were omitted in the request. The backend currently returns a default coordinate in this case; it is not a verified incident location.</span>}
+          {coordinatesSupplied && !hasValidOperatorCoordinates && <span>The supplied (0, 0) placeholder is not treated as a verified location and cannot be used for mission handoff.</span>}
+          {coordinatesSupplied === null && <span>The history record does not indicate whether coordinates were operator-supplied. Coordinates are not extracted from image pixels.</span>}
+        </div>
+        <div><small>TIMESTAMP</small><strong>{display(incident.timestamp)}</strong></div>
+      </div>
+      <p className="detection-advisory-note" role="note">Generic object detections do not confirm disaster presence, damage extent, or severity.</p>
+      <div className="detected-object-list">
+        <h3>Detected objects</h3>
+        {Array.isArray(incident.detected_objects) && incident.detected_objects.length > 0
+          ? incident.detected_objects.map((object, index) => {
+            const className = object.class ?? object.class_name
+            return <article className="detected-object-row" key={`${className || 'object'}-${index}`}>
+              <strong>{display(className)}</strong>
+              <span>Confidence: {Number.isFinite(object.confidence) ? `${(object.confidence * 100).toFixed(2)}%` : 'Not returned'}</span>
+              <span>Bounding box: {object.bbox
+                ? `x1 ${formatCoordinate(object.bbox.x1)}, y1 ${formatCoordinate(object.bbox.y1)}, x2 ${formatCoordinate(object.bbox.x2)}, y2 ${formatCoordinate(object.bbox.y2)}`
+                : 'Not returned'}</span>
+              <span>Track ID: {display(object.track_id)}</span>
+            </article>
+          })
+          : <p className="muted">No detected objects were returned.</p>}
+      </div>
+      {onPrepareMission && <div className="detection-mission-handoff">
+        <label htmlFor="detection-verified-disaster-id">Verified disaster ID (required for mission handoff)
+          <input id="detection-verified-disaster-id" value={disasterId} maxLength={160} onChange={(event) => onDisasterIdChange(event.target.value)} placeholder="Enter an existing, verified disaster ID" />
+        </label>
+        {!hasValidOperatorCoordinates && <span className="muted">Enter valid, operator-supplied latitude and longitude (not the placeholder 0, 0) before preparing a mission handoff.</span>}
+        <button className="inventory-allocation-button" type="button" onClick={onPrepareMission} disabled={!hasValidOperatorCoordinates || !disasterId.trim()}>
+          Prepare mission handoff
+        </button>
+      </div>}
+    </div>
+  )
+}
+
+function DetectionHistoryPanel({ incidents, loading, error, onRefresh }) {
+  return (
+    <section className="panel detection-history-panel" aria-labelledby="detection-history-title">
+      <div className="panel-header"><div><span className="eyebrow">PERSISTED DETECTIONS</span><h2 id="detection-history-title">Detection History</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Refreshing...' : 'Refresh history'}</button></div>
+      <p className="recommendation-copy">Newest first · up to 100 records. The API does not provide filters or pagination.</p>
+      {loading && <span className="muted" role="status">Loading detection history...</span>}
+      {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
+      {!loading && !error && incidents.length === 0 && <span className="muted">No persisted detections found.</span>}
+      {!loading && !error && incidents.length > 0 && <div className="detection-history-list">{incidents.map((incident) => (
+        <details className="detection-history-entry" key={incident.incident_id}>
+          <summary><strong>{incident.incident_id}</strong><span>{incident.disaster}</span><span>{incident.timestamp}</span></summary>
+          <DetectionIncidentDetails incident={incident} coordinatesSupplied={null} />
+        </details>
+      ))}</div>}
+    </section>
+  )
+}
+
+function DetectionHeatmapPanel({ features, loading, error, onRefresh }) {
+  const mappedFeatures = features.filter((feature) => {
+    const coordinates = feature?.geometry?.coordinates
+    return feature?.geometry?.type === 'Point'
+      && Array.isArray(coordinates)
+      && coordinates.length >= 2
+      && Number.isFinite(coordinates[0])
+      && coordinates[0] >= -180
+      && coordinates[0] <= 180
+      && Number.isFinite(coordinates[1])
+      && coordinates[1] >= -90
+      && coordinates[1] <= 90
+      && hasValidIncidentCoordinates(coordinates[1], coordinates[0])
+  })
+
+  return (
+    <section className="panel detection-heatmap-panel" aria-labelledby="detection-heatmap-title">
+      <div className="panel-header"><div><span className="eyebrow">DETECTION GEOJSON</span><h2 id="detection-heatmap-title">Detection Location Map</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh map'}</button></div>
+      <p className="recommendation-copy">The backend returns a GeoJSON FeatureCollection of Point markers (incident ID, confidence as risk, disaster label, and timestamp). These are individual locations, not a density heatmap; only returned valid, non-placeholder coordinates are shown.</p>
+      {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
+      {loading && <span className="muted" role="status">Loading detection locations...</span>}
+      {!loading && !error && mappedFeatures.length === 0 && <span className="muted">No detection locations with valid, non-placeholder coordinates are available to map. Coordinates are not inferred from image content, your location, or a location label.</span>}
+      {!loading && !error && mappedFeatures.length > 0 && <div className="detection-heatmap-map">
+        <MapContainer center={[mappedFeatures[0].geometry.coordinates[1], mappedFeatures[0].geometry.coordinates[0]]} zoom={8} style={{ height: '340px', width: '100%' }} scrollWheelZoom={false}>
+          <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+          {mappedFeatures.map((feature, index) => {
+            const [longitude, latitude] = feature.geometry.coordinates
+            const properties = feature.properties || {}
+            const risk = Number(properties.risk)
+            const color = Number.isFinite(risk) && risk >= 0.7 ? '#b94a4a' : Number.isFinite(risk) && risk >= 0.4 ? '#926311' : '#167f7b'
+            return <CircleMarker key={`${properties.incident_id || 'detection'}-${index}`} center={[latitude, longitude]} radius={7} pathOptions={{ color, fillColor: color, fillOpacity: 0.75 }}>
+              <Popup><strong>{properties.incident_id || 'Detection'}</strong><div>{properties.disaster || 'Disaster not returned'}</div><div>Confidence/risk: {properties.risk ?? 'Not returned'}</div><div>{properties.timestamp || 'Timestamp not returned'}</div></Popup>
+            </CircleMarker>
+          })}
+        </MapContainer>
+      </div>}
     </section>
   )
 }
@@ -249,7 +1206,7 @@ function EmergencyVehicleTracking({ vehicles, loading, error, selectedVehicleId,
       <div className="panel-header"><div><span className="eyebrow">FLEET OPERATIONS</span><h2 id="vehicle-tracking-title">Emergency Vehicle Tracking</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh vehicles'}</button></div>
       {loading && <span className="muted">Loading emergency vehicles...</span>}
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
-      {!loading && !error && vehicles.length === 0 && <span className="muted">No emergency vehicles are currently registered.</span>}
+      {!loading && !error && vehicles.length === 0 && <span className="muted">No simulated vehicle records are loaded.</span>}
       {!loading && !error && vehicles.length > 0 && <><div className="vehicle-tracking-list">{vehicles.map((vehicle) => <article className={`vehicle-tracking-card ${vehicle.vehicle_id === selectedVehicleId ? 'selected' : ''}`} key={vehicle.vehicle_id}><button type="button" className="vehicle-select-button" onClick={() => onVehicleChange(vehicle.vehicle_id)}><div><strong>{vehicle.name || vehicle.registration_number || vehicle.vehicle_id}</strong><span>{vehicle.vehicle_id} · {vehicle.vehicle_type}</span></div><span className={`availability ${vehicle.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{vehicle.status}</span></button><div className="vehicle-tracking-details"><span>LAT <b>{vehicle.latitude}</b></span><span>LON <b>{vehicle.longitude}</b></span><span>MISSION <b>{vehicle.current_mission_id || vehicle.assigned_mission_id || 'Unassigned'}</b></span></div></article>)}</div><div className="vehicle-update-form"><label htmlFor="vehicle-location-latitude">Latitude<input id="vehicle-location-latitude" type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => onLatitudeChange(event.target.value)} disabled={!selectedVehicleId} /></label><label htmlFor="vehicle-location-longitude">Longitude<input id="vehicle-location-longitude" type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => onLongitudeChange(event.target.value)} disabled={!selectedVehicleId} /></label><button className="inventory-allocation-button" type="button" onClick={onUpdateLocation} disabled={!selectedVehicleId || updateLoading}>{updateLoading ? 'Updating...' : 'Update location'}</button><label htmlFor="vehicle-status">Status<select id="vehicle-status" value={status} onChange={(event) => onStatusChange(event.target.value)} disabled={!selectedVehicleId}>{vehicleStatuses.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><button className="inventory-allocation-button" type="button" onClick={onUpdateStatus} disabled={!selectedVehicleId || updateLoading}>{updateLoading ? 'Updating...' : 'Update status'}</button></div></>}
       {success && <span className="inventory-feedback inventory-feedback-success">{success}</span>}
       {updateError && <span className="inventory-feedback inventory-feedback-error">{updateError}</span>}
@@ -264,7 +1221,7 @@ function EmergencyShelterManagement({ shelters, loading, error, selectedShelterI
       <div className="panel-header"><div><span className="eyebrow">EVACUATION NETWORK</span><h2 id="shelter-management-title">Emergency Shelter Management</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh shelters'}</button></div>
       {loading && <span className="muted">Loading emergency shelters...</span>}
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
-      {!loading && !error && shelters.length === 0 && <span className="muted">No emergency shelters are currently registered.</span>}
+      {!loading && !error && shelters.length === 0 && <span className="muted">No simulated shelter records are loaded.</span>}
       {!loading && !error && shelters.length > 0 && <div className="shelter-list">{shelters.map((shelter) => <article className={`shelter-card ${shelter.shelter_id === selectedShelterId ? 'selected' : ''}`} key={shelter.shelter_id}><button type="button" className="shelter-select-button" onClick={() => onShelterChange(shelter.shelter_id)}><div><strong>{shelter.name}</strong><span>{shelter.shelter_id}</span></div><span className={`availability ${shelter.status === 'ACCEPTING_EVACUEES' || shelter.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{shelter.status}</span></button><div className="shelter-details"><span>LAT <b>{shelter.latitude}</b></span><span>LON <b>{shelter.longitude}</b></span><span>CAPACITY <b>{shelter.capacity}</b></span><span>AVAILABLE <b>{shelter.available_capacity}</b></span></div></article>)}</div>}
       <div className="shelter-operations"><div className="shelter-operation-block"><span className="eyebrow">NEAREST SHELTER</span><form className="shelter-nearest-controls" onSubmit={(event) => { event.preventDefault(); onFindNearest() }}><label htmlFor="nearest-shelter-latitude">Latitude<input id="nearest-shelter-latitude" type="number" step="any" min="-90" max="90" value={nearestLatitude} onChange={(event) => onNearestLatitudeChange(event.target.value)} /></label><label htmlFor="nearest-shelter-longitude">Longitude<input id="nearest-shelter-longitude" type="number" step="any" min="-180" max="180" value={nearestLongitude} onChange={(event) => onNearestLongitudeChange(event.target.value)} /></label><button className="inventory-allocation-button" type="submit" disabled={nearestLoading}>{nearestLoading ? 'Searching...' : 'Find nearest shelter'}</button></form>{nearestLoading && <span className="muted">Searching available shelters...</span>}{nearestError && <span className="inventory-feedback inventory-feedback-error">{nearestError}</span>}{nearestShelter && !nearestLoading && !nearestError && <div className="nearest-shelter-result"><strong>{nearestShelter.name}</strong><span>{nearestShelter.shelter_id} · {Number(nearestShelter.distance_km).toFixed(1)} km away</span></div>}</div><div className="shelter-operation-block"><span className="eyebrow">CAPACITY CONTROL</span><div className="shelter-capacity-controls"><label htmlFor="shelter-selection">Shelter<select id="shelter-selection" value={selectedShelterId} onChange={(event) => onShelterChange(event.target.value)}><option value="">Select a shelter</option>{shelters.map((shelter) => <option value={shelter.shelter_id} key={shelter.shelter_id}>{shelter.shelter_id} · {shelter.name}</option>)}</select></label><label htmlFor="shelter-available-capacity">Available capacity<input id="shelter-available-capacity" type="number" min="0" value={capacity} onChange={(event) => onCapacityChange(event.target.value)} disabled={!selectedShelterId} /></label><button className="inventory-allocation-button" type="button" onClick={onUpdateCapacity} disabled={!selectedShelterId || updateLoading}>{updateLoading ? 'Updating...' : 'Update capacity'}</button></div></div></div>
       {success && <span className="inventory-feedback inventory-feedback-success">{success}</span>}
@@ -276,7 +1233,7 @@ function EmergencyShelterManagement({ shelters, loading, error, selectedShelterI
 
 const missionPriorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
 
-function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTeamId, onTeamChange, form, onFormChange, onDeploy, loading, error, success, result, detectionJson, detectionPreview, detectionError, detectionConfirmed, onDetectionJsonChange, onValidateDetection, onClearDetection, onDetectionConfirmationChange }) {
+function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTeamId, onTeamChange, form, onFormChange, onDeploy, loading, error, success, result, detectionJson, detectionPreview, detectionError, detectionConfirmed, onDetectionJsonChange, onValidateDetection, onClearDetection, onDetectionConfirmationChange, aiHandoffNotice, aiHandoffConfirmed, onAiHandoffConfirmationChange }) {
   const selectedTeam = teams.find((team) => team.team_id === selectedTeamId)
 
   return (
@@ -286,7 +1243,7 @@ function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTea
         <span className="eyebrow">DETECTION ADAPTER</span>
         <h3 id="detection-handoff-title">Prepare from a detection result</h3>
         <p className="muted">Paste a result using the documented adapter JSON shape. Validation only prefills this form; it does not create a mission or deploy resources.</p>
-        <label htmlFor="detection-adapter-json">Detection result JSON<textarea id="detection-adapter-json" rows="5" value={detectionJson} onChange={(event) => onDetectionJsonChange(event.target.value)} placeholder={'{"detection_id":"...","disaster_id":"...","disaster_type":"flood","latitude":12.9716,"longitude":77.5946}'} /></label>
+        <label htmlFor="detection-adapter-json">Detection result JSON<textarea id="detection-adapter-json" rows="5" value={detectionJson} onChange={(event) => onDetectionJsonChange(event.target.value)} placeholder="Paste a real detection result with operator-verified numeric coordinates." /></label>
         <div className="detection-handoff-actions">
           <button className="inventory-allocation-button" type="button" onClick={onValidateDetection} disabled={!detectionJson.trim() || loading}>Validate and prefill</button>
           {detectionPreview && <button className="text-button" type="button" onClick={onClearDetection} disabled={loading}>Clear detection</button>}
@@ -306,11 +1263,16 @@ function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTea
           <label className="detection-confirmation"><input type="checkbox" checked={detectionConfirmed} onChange={(event) => onDetectionConfirmationChange(event.target.checked)} disabled={loading} /> I reviewed this detection and authorize creating one assigned mission for it.</label>
         </div>}
       </section>
+      {aiHandoffNotice && <div className="ai-handoff-notice" role="status">
+        <strong>AI recommendation ready for operator review.</strong>
+        <span>{aiHandoffNotice}</span>
+        <label><input type="checkbox" checked={aiHandoffConfirmed} onChange={(event) => onAiHandoffConfirmationChange(event.target.checked)} disabled={loading} /> I confirmed the real incident details and destination coordinates above, and selected the appropriate available rescue team.</label>
+      </div>}
       <form className="team-deployment-form" onSubmit={(event) => { event.preventDefault(); onDeploy() }}>
         <label htmlFor="deployment-team">Rescue team<select id="deployment-team" value={selectedTeamId} onChange={(event) => onTeamChange(event.target.value)}><option value="">Select an available team</option>{teams.map((team) => <option value={team.team_id} key={team.team_id}>{team.team_id} · {team.name} · {team.team_type} · {team.availability}{team.current_mission_id ? ` · ${team.current_mission_id}` : ''}</option>)}</select></label>
-        <label htmlFor="deployment-disaster-id">Disaster ID<input id="deployment-disaster-id" value={form.disasterId} onChange={(event) => onFormChange('disasterId', event.target.value)} placeholder="disaster-001" readOnly={Boolean(detectionPreview)} /></label>
-        <label htmlFor="deployment-latitude">Destination latitude<input id="deployment-latitude" type="number" step="any" min="-90" max="90" value={form.destinationLatitude} onChange={(event) => onFormChange('destinationLatitude', event.target.value)} readOnly={Boolean(detectionPreview)} /></label>
-        <label htmlFor="deployment-longitude">Destination longitude<input id="deployment-longitude" type="number" step="any" min="-180" max="180" value={form.destinationLongitude} onChange={(event) => onFormChange('destinationLongitude', event.target.value)} readOnly={Boolean(detectionPreview)} /></label>
+        <label htmlFor="deployment-disaster-id">Disaster ID<input id="deployment-disaster-id" value={form.disasterId} onChange={(event) => onFormChange('disasterId', event.target.value)} placeholder="Enter a real disaster ID" readOnly={Boolean(detectionPreview)} required /></label>
+        <label htmlFor="deployment-latitude">Destination latitude<input id="deployment-latitude" type="number" step="any" min="-90" max="90" value={form.destinationLatitude} onChange={(event) => onFormChange('destinationLatitude', event.target.value)} readOnly={Boolean(detectionPreview)} required /></label>
+        <label htmlFor="deployment-longitude">Destination longitude<input id="deployment-longitude" type="number" step="any" min="-180" max="180" value={form.destinationLongitude} onChange={(event) => onFormChange('destinationLongitude', event.target.value)} readOnly={Boolean(detectionPreview)} required /></label>
         <label htmlFor="deployment-priority">Priority<select id="deployment-priority" value={form.priority} onChange={(event) => onFormChange('priority', event.target.value)}>{missionPriorities.map((priority) => <option value={priority} key={priority}>{priority}</option>)}</select></label>
         <label htmlFor="deployment-hospital">Hospital (optional)<select id="deployment-hospital" value={form.hospitalId} onChange={(event) => onFormChange('hospitalId', event.target.value)}><option value="">None</option>{hospitals.map((hospital) => <option value={hospital.hospital_id} key={hospital.hospital_id}>{hospital.hospital_id} · {hospital.name}</option>)}</select></label>
         <label htmlFor="deployment-vehicle">Vehicle (optional)<select id="deployment-vehicle" value={form.vehicleId} onChange={(event) => onFormChange('vehicleId', event.target.value)}><option value="">None</option>{vehicles.map((vehicle) => <option value={vehicle.vehicle_id} key={vehicle.vehicle_id}>{vehicle.vehicle_id} · {vehicle.name || vehicle.registration_number || vehicle.vehicle_id}</option>)}</select></label>
@@ -343,31 +1305,96 @@ function MissionOperationsDetails({ mission, selectedTeam, hospitals, vehicles, 
   </section>
 }
 
-function RescueRoutePlanning({ originLatitude, originLongitude, destinationLatitude, destinationLongitude, riskTolerance, candidateCount, onChange, onPlan, loading, error, result }) {
+function RescueRoutePlanning({ originLatitude, originLongitude, destinationLatitude, destinationLongitude, onChange, onPlan, loading, error, result }) {
   return (
     <section className="panel route-planning-panel" aria-labelledby="route-planning-title">
-      <div className="panel-header"><div><span className="eyebrow">RISK-AWARE DISPATCH</span><h2 id="route-planning-title">Rescue Route Planning</h2></div><span className="recommendation-status">{result?.riskAware ? 'Candidate evaluated' : 'Ready to plan'}</span></div>
-      <p className="recommendation-copy">Compare travel cost and route risk before dispatching a rescue team.</p>
+      <div className="panel-header"><div><span className="eyebrow">ROUTE PLANNING</span><h2 id="route-planning-title">Rescue Route Planning</h2></div><span className="recommendation-status">{result ? 'Mock estimate received' : 'Ready to plan'}</span></div>
+      <p className="recommendation-copy">Provide operator-verified origin and destination coordinates. Backend route results are mock estimates, not live navigation or verified road conditions.</p>
       <form className="route-planning-controls" onSubmit={(event) => { event.preventDefault(); onPlan() }}>
-        <label htmlFor="route-origin-latitude">Origin latitude<input id="route-origin-latitude" type="number" step="any" min="-90" max="90" value={originLatitude} onChange={(event) => onChange('originLatitude', event.target.value)} /></label>
-        <label htmlFor="route-origin-longitude">Origin longitude<input id="route-origin-longitude" type="number" step="any" min="-180" max="180" value={originLongitude} onChange={(event) => onChange('originLongitude', event.target.value)} /></label>
-        <label htmlFor="route-destination-latitude">Destination latitude<input id="route-destination-latitude" type="number" step="any" min="-90" max="90" value={destinationLatitude} onChange={(event) => onChange('destinationLatitude', event.target.value)} /></label>
-        <label htmlFor="route-destination-longitude">Destination longitude<input id="route-destination-longitude" type="number" step="any" min="-180" max="180" value={destinationLongitude} onChange={(event) => onChange('destinationLongitude', event.target.value)} /></label>
-        <label htmlFor="route-risk-tolerance">Risk tolerance<input id="route-risk-tolerance" type="number" step="0.01" min="0" max="1" placeholder="0.50" value={riskTolerance} onChange={(event) => onChange('riskTolerance', event.target.value)} /></label>
-        <label htmlFor="route-candidate-count">Candidates<input id="route-candidate-count" type="number" min="1" max="6" placeholder="Optional" value={candidateCount} onChange={(event) => onChange('candidateCount', event.target.value)} /></label>
+        <label htmlFor="route-origin-latitude">Origin latitude<input id="route-origin-latitude" type="number" step="any" min="-90" max="90" value={originLatitude} required onChange={(event) => onChange('originLatitude', event.target.value)} /></label>
+        <label htmlFor="route-origin-longitude">Origin longitude<input id="route-origin-longitude" type="number" step="any" min="-180" max="180" value={originLongitude} required onChange={(event) => onChange('originLongitude', event.target.value)} /></label>
+        <label htmlFor="route-destination-latitude">Destination latitude<input id="route-destination-latitude" type="number" step="any" min="-90" max="90" value={destinationLatitude} required onChange={(event) => onChange('destinationLatitude', event.target.value)} /></label>
+        <label htmlFor="route-destination-longitude">Destination longitude<input id="route-destination-longitude" type="number" step="any" min="-180" max="180" value={destinationLongitude} required onChange={(event) => onChange('destinationLongitude', event.target.value)} /></label>
         <button className="inventory-allocation-button" type="submit" disabled={loading}>{loading ? 'Planning...' : 'Plan route'}</button>
       </form>
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
-      {loading && <span className="muted">Evaluating route distance and disaster risk...</span>}
-      {result && !loading && !error && <div className="route-planning-result"><div className="route-result-badge">{result.riskAware ? 'RISK-AWARE SELECTION' : 'STANDARD ROUTE'}</div><div className="route-result-metrics"><div><small>DISTANCE</small><strong>{result.data.distance_km} km</strong></div><div><small>DURATION</small><strong>{result.data.estimated_duration_minutes} min</strong></div><div><small>RISK SCORE</small><strong>{result.data.route_risk_score}</strong></div><div><small>STATUS</small><strong>{result.data.route_status}</strong></div></div><p>{result.data.explanation}</p></div>}
+      {loading && <span className="muted">Requesting a route estimate...</span>}
+      {result && !loading && !error && <div className="route-planning-result"><div className="route-result-badge">MOCK ROUTE ESTIMATE</div><div className="route-result-metrics"><div><small>DISTANCE</small><strong>{result.distance_km} km</strong></div><div><small>DURATION</small><strong>{result.estimated_duration_minutes} min</strong></div><div><small>RISK SCORE</small><strong>{result.route_risk_score}</strong></div><div><small>STATUS</small><strong>{result.route_status}</strong></div></div><p>{result.explanation}</p></div>}
     </section>
   )
 }
 
-function EmergencyMap({ hospitals, vehicles }) {
+function DisasterRiskAssessment({ form, onChange, onCalculate, loading, error, result }) {
+  return <section className="panel risk-assessment-panel" aria-labelledby="risk-assessment-title">
+    <div className="panel-header"><div><span className="eyebrow">OPERATOR-ENTERED INCIDENT DATA</span><h2 id="risk-assessment-title">Disaster Risk Priority</h2></div></div>
+    <p className="recommendation-copy">Enter verified incident details. This backend calculation is advisory and does not create or update a mission.</p>
+    <form className="recommendation-controls" onSubmit={(event) => { event.preventDefault(); onCalculate() }}>
+      <label htmlFor="risk-disaster-id">Disaster ID<input id="risk-disaster-id" value={form.disasterId} required onChange={(event) => onChange('disasterId', event.target.value)} /></label>
+      <label htmlFor="risk-disaster-type">Disaster type<input id="risk-disaster-type" value={form.disasterType} required onChange={(event) => onChange('disasterType', event.target.value)} /></label>
+      <label htmlFor="risk-latitude">Verified latitude<input id="risk-latitude" type="number" step="any" min="-90" max="90" value={form.latitude} required onChange={(event) => onChange('latitude', event.target.value)} /></label>
+      <label htmlFor="risk-longitude">Verified longitude<input id="risk-longitude" type="number" step="any" min="-180" max="180" value={form.longitude} required onChange={(event) => onChange('longitude', event.target.value)} /></label>
+      <label htmlFor="risk-severity">Severity (1–5)<input id="risk-severity" type="number" min="1" max="5" step="1" value={form.severity} required onChange={(event) => onChange('severity', event.target.value)} /></label>
+      <label htmlFor="risk-population">Affected population<input id="risk-population" type="number" min="0" step="1" value={form.affectedPopulation} required onChange={(event) => onChange('affectedPopulation', event.target.value)} /></label>
+      <label className="detection-confirmation" htmlFor="risk-infrastructure"><input id="risk-infrastructure" type="checkbox" checked={form.criticalInfrastructure} onChange={(event) => onChange('criticalInfrastructure', event.target.checked)} /> Critical infrastructure affected</label>
+      <button className="inventory-allocation-button" type="submit" disabled={loading}>{loading ? 'Calculating...' : 'Calculate priority'}</button>
+    </form>
+    {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
+    {result && <div className="risk-priority-result" role="status"><strong>{result.priority_level} · {result.risk_score}</strong><span>Calculated for {result.disaster_id}. Review the backend result; it is not an approval to dispatch.</span><p>{result.reasoning}</p></div>}
+  </section>
+}
+
+function EmergencyMap({ hospitals, vehicles, missions, teams, shelters }) {
+  const validPoint = (latitude, longitude) => (
+    Number.isFinite(latitude)
+    && Number.isFinite(longitude)
+    && latitude >= -90
+    && latitude <= 90
+    && longitude >= -180
+    && longitude <= 180
+  )
+  const locations = [
+    ...(missions || []).map((mission) => ({
+      id: `mission-${mission.mission_id}`,
+      name: `${mission.mission_id} · ${mission.status}`,
+      latitude: mission.destination_latitude,
+      longitude: mission.destination_longitude,
+    })),
+    ...(hospitals || []).map((hospital) => ({
+      id: `hospital-${hospital.hospital_id}`,
+      name: hospital.name,
+      latitude: hospital.latitude,
+      longitude: hospital.longitude,
+      details: `${hospital.emergency_available ? 'Emergency available' : 'Emergency unavailable'} · ${hospital.available_beds} beds`,
+    })),
+    ...(teams || []).map((team) => ({
+      id: `team-${team.team_id}`,
+      name: `${team.name} · ${team.availability}`,
+      latitude: team.latitude,
+      longitude: team.longitude,
+    })),
+    ...(shelters || []).map((shelter) => ({
+      id: `shelter-${shelter.shelter_id}`,
+      name: shelter.name,
+      latitude: shelter.latitude,
+      longitude: shelter.longitude,
+      details: `Status: ${shelter.status} · Available capacity: ${shelter.available_capacity}`,
+    })),
+    ...(vehicles || []).map((vehicle) => ({
+      id: `vehicle-${vehicle.vehicle_id}`,
+      name: `${vehicle.name || vehicle.registration_number || vehicle.vehicle_id} · ${vehicle.status}`,
+      latitude: vehicle.latitude,
+      longitude: vehicle.longitude,
+      details: `Capacity: ${vehicle.capacity} · Mission: ${vehicle.current_mission_id || vehicle.assigned_mission_id || 'Unassigned'}`,
+    })),
+  ].filter((location) => validPoint(location.latitude, location.longitude))
+
+  if (locations.length === 0) {
+    return <div className="map-empty" role="status">No valid mission, hospital, team, or vehicle coordinates are currently available to map.</div>
+  }
+
   return (
     <MapContainer
-      center={[12.9716, 77.5946]}
+      center={[locations[0].latitude, locations[0].longitude]}
       zoom={12}
       style={{ height: '400px', width: '100%' }}
     >
@@ -375,37 +1402,9 @@ function EmergencyMap({ hospitals, vehicles }) {
         attribution='&copy; OpenStreetMap contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
-      <Marker position={[12.9716, 77.5946]}>
-        <Popup>Emergency Response Center</Popup>
-      </Marker>
-      {(hospitals || []).map((hospital) => (
-        <Marker key={hospital.hospital_id} position={[hospital.latitude, hospital.longitude]}>
-          <Popup>
-            <strong>{hospital.name}</strong>
-            <div>{hospital.emergency_available ? 'Emergency Available' : 'Emergency Unavailable'}</div>
-            <div>Available beds: {hospital.available_beds}</div>
-            <div>Available ICU: {hospital.available_icu}</div>
-          </Popup>
-        </Marker>
-      ))}
-      {(vehicles || []).filter((vehicle) => (
-        Number.isFinite(vehicle.latitude)
-        && Number.isFinite(vehicle.longitude)
-        && vehicle.latitude >= -90
-        && vehicle.latitude <= 90
-        && vehicle.longitude >= -180
-        && vehicle.longitude <= 180
-      )).map((vehicle) => (
-        <Marker key={vehicle.vehicle_id} position={[vehicle.latitude, vehicle.longitude]}>
-          <Popup>
-            <strong>{vehicle.name || vehicle.registration_number || vehicle.vehicle_id}</strong>
-            <div>Vehicle type: {vehicle.vehicle_type}</div>
-            <div>Status: {vehicle.status}</div>
-            <div>Capacity: {vehicle.capacity}</div>
-            <div>Current mission: {vehicle.current_mission_id || vehicle.assigned_mission_id || 'Unassigned'}</div>
-          </Popup>
-        </Marker>
-      ))}
+      {locations.map((location) => <Marker key={location.id} position={[location.latitude, location.longitude]}>
+        <Popup><strong>{location.name}</strong>{location.details && <div>{location.details}</div>}</Popup>
+      </Marker>)}
     </MapContainer>
   )
 }
@@ -426,6 +1425,19 @@ function AuditHistoryPanel({ missions, events, total, offset, limit, loading, er
   </section>
 }
 
+function RecentActivitySummary({ events, loading, error, onViewAll }) {
+  return <section className="panel recent-activity-summary" aria-labelledby="recent-activity-title">
+    <div className="panel-header"><div><span className="eyebrow">OPERATIONAL LOG</span><h2 id="recent-activity-title">Recent Activity</h2></div><button className="text-button" type="button" onClick={onViewAll}>View audit history →</button></div>
+    {loading && <span className="muted" role="status">Loading recent activity...</span>}
+    {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
+    {!loading && !error && events.length === 0 && <span className="muted">No operational activity has been recorded.</span>}
+    {!loading && !error && events.slice(0, 3).map((event) => <article className="recent-activity-row" key={event.event_id}>
+      <div><strong>{event.event_type.replaceAll('_', ' ')}</strong><span className="muted">{event.actor} · {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.occurred_at))}</span></div>
+      <span>{Object.entries(event.summary).map(([key, value]) => `${key.replaceAll('_', ' ')}: ${value ?? '—'}`).join(' · ') || 'No event details supplied.'}</span>
+    </article>)}
+  </section>
+}
+
 async function requestAuditEventPage(missionId, offset) {
   const params = new URLSearchParams({ limit: '10', offset: String(offset) })
   if (missionId) params.set('mission_id', missionId)
@@ -437,30 +1449,361 @@ async function requestAuditEventPage(missionId, offset) {
   return data
 }
 
+function validateSegmentationResponse(data) {
+  const isPositiveInteger = (value) => Number.isSafeInteger(value) && value > 0
+  const isNonNegativeInteger = (value) => Number.isSafeInteger(value) && value >= 0
+  const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value)
+
+  if (
+    !data || typeof data !== 'object' || Array.isArray(data)
+    || typeof data.model !== 'string' || !data.model
+    || !isPositiveInteger(data.original_image_width)
+    || !isPositiveInteger(data.original_image_height)
+    || !isPositiveInteger(data.image_width)
+    || !isPositiveInteger(data.image_height)
+    || !isNonNegativeInteger(data.mask_count)
+    || !Array.isArray(data.masks)
+    || data.mask_count !== data.masks.length
+  ) {
+    throw new Error('The segmentation service returned an invalid response.')
+  }
+  const expectedPixelCount = data.image_width * data.image_height
+  if (!Number.isSafeInteger(expectedPixelCount)) {
+    throw new Error('The segmentation service returned invalid image dimensions.')
+  }
+
+  const decodedRles = data.masks.map((mask) => {
+    if (
+      !mask || typeof mask !== 'object' || Array.isArray(mask)
+      || !isNonNegativeInteger(mask.area)
+      || !Array.isArray(mask.bbox)
+      || mask.bbox.length !== 4
+      || !mask.bbox.every(isFiniteNumber)
+      || !isFiniteNumber(mask.predicted_iou)
+      || mask.predicted_iou < 0 || mask.predicted_iou > 1
+      || !isFiniteNumber(mask.stability_score)
+      || mask.stability_score < 0 || mask.stability_score > 1
+      || !mask.segmentation || typeof mask.segmentation !== 'object'
+      || Array.isArray(mask.segmentation)
+      || !Array.isArray(mask.segmentation.size)
+      || mask.segmentation.size.length !== 2
+      || mask.segmentation.size[0] !== data.image_height
+      || mask.segmentation.size[1] !== data.image_width
+      || typeof mask.segmentation.counts !== 'string'
+    ) {
+      throw new Error('The segmentation service returned an invalid mask.')
+    }
+
+    let counts
+    try {
+      counts = JSON.parse(mask.segmentation.counts)
+    } catch {
+      throw new Error('The segmentation service returned invalid mask data.')
+    }
+    let decodedPixelCount = 0
+    const validCounts = Array.isArray(counts) && counts.every((count) => {
+      if (!isNonNegativeInteger(count)) return false
+      decodedPixelCount += count
+      return Number.isSafeInteger(decodedPixelCount)
+    })
+    if (
+      !validCounts
+      || decodedPixelCount !== expectedPixelCount
+    ) {
+      throw new Error('The segmentation service returned invalid mask data.')
+    }
+    return counts
+  })
+
+  return { data, decodedRles }
+}
+
+function segmentationMaskColor(index) {
+  const hue = (index * 137.508) % 360
+  const saturation = 0.72
+  const lightness = 0.54
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation
+  const hueSection = hue / 60
+  const secondary = chroma * (1 - Math.abs((hueSection % 2) - 1))
+  const [red, green, blue] = hueSection < 1
+    ? [chroma, secondary, 0]
+    : hueSection < 2
+      ? [secondary, chroma, 0]
+      : hueSection < 3
+        ? [0, chroma, secondary]
+        : hueSection < 4
+          ? [0, secondary, chroma]
+          : hueSection < 5
+            ? [secondary, 0, chroma]
+            : [chroma, 0, secondary]
+  const lightnessOffset = lightness - chroma / 2
+  return [
+    Math.round((red + lightnessOffset) * 255),
+    Math.round((green + lightnessOffset) * 255),
+    Math.round((blue + lightnessOffset) * 255),
+  ]
+}
+
+function SegmentationPanel({
+  assetId,
+  imageName,
+  imagePreviewUrl,
+  loading,
+  error,
+  result,
+  maskVisibility,
+  onRun,
+  onToggleMask,
+}) {
+  const canvasRef = useRef(null)
+  const [previewDimensions, setPreviewDimensions] = useState(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const [renderingOverlay, setRenderingOverlay] = useState(false)
+  const hasUploadedAsset = typeof assetId === 'string' && assetId.trim().length > 0
+  const imageMatchesResult = Boolean(
+    result
+    && !previewFailed
+    && previewDimensions
+    && previewDimensions.width === result.data.original_image_width
+    && previewDimensions.height === result.data.original_image_height,
+  )
+
+  useEffect(() => {
+    setPreviewDimensions(null)
+    setPreviewFailed(false)
+  }, [imagePreviewUrl])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const context = canvas?.getContext('2d')
+    if (!canvas || !context || !result || !imageMatchesResult) {
+      if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height)
+      setRenderingOverlay(false)
+      return undefined
+    }
+
+    const { image_width: width, image_height: height, masks } = result.data
+    canvas.width = width
+    canvas.height = height
+    context.clearRect(0, 0, width, height)
+    if (masks.length === 0 || !Object.values(maskVisibility).some(Boolean)) {
+      setRenderingOverlay(false)
+      return undefined
+    }
+
+    setRenderingOverlay(true)
+    const imageData = context.createImageData(width, height)
+    const pixels = imageData.data
+    const alpha = 0.42
+    let maskIndex = 0
+    let runIndex = 0
+    let runOffset = 0
+    let flatIndex = 0
+    let framePixels = 0
+    let frameOperations = 0
+    let animationFrame
+    let cancelled = false
+
+    const drawChunk = () => {
+      if (cancelled) return
+      framePixels = 0
+      frameOperations = 0
+      while (maskIndex < masks.length && framePixels < 50_000 && frameOperations < 50_000) {
+        frameOperations += 1
+        if (!maskVisibility[maskIndex]) {
+          maskIndex += 1
+          runIndex = 0
+          runOffset = 0
+          flatIndex = 0
+          continue
+        }
+
+        const counts = result.decodedRles[maskIndex]
+        if (runIndex >= counts.length) {
+          maskIndex += 1
+          runIndex = 0
+          runOffset = 0
+          flatIndex = 0
+          continue
+        }
+
+        const runLength = counts[runIndex]
+        const remaining = runLength - runOffset
+        if (runIndex % 2 === 0 || remaining === 0) {
+          flatIndex += remaining
+          runIndex += 1
+          runOffset = 0
+          continue
+        }
+
+        const pixelsToDraw = Math.min(remaining, 50_000 - framePixels)
+        const [red, green, blue] = segmentationMaskColor(maskIndex)
+        for (let pixelInRun = 0; pixelInRun < pixelsToDraw; pixelInRun += 1) {
+          const x = Math.floor(flatIndex / height)
+          const y = flatIndex % height
+          const pixelOffset = (y * width + x) * 4
+          const destinationAlpha = pixels[pixelOffset + 3] / 255
+          const outputAlpha = alpha + destinationAlpha * (1 - alpha)
+          const destinationWeight = destinationAlpha * (1 - alpha)
+          pixels[pixelOffset] = Math.round((red * alpha + pixels[pixelOffset] * destinationWeight) / outputAlpha)
+          pixels[pixelOffset + 1] = Math.round((green * alpha + pixels[pixelOffset + 1] * destinationWeight) / outputAlpha)
+          pixels[pixelOffset + 2] = Math.round((blue * alpha + pixels[pixelOffset + 2] * destinationWeight) / outputAlpha)
+          pixels[pixelOffset + 3] = Math.round(outputAlpha * 255)
+          flatIndex += 1
+        }
+        runOffset += pixelsToDraw
+        framePixels += pixelsToDraw
+        if (runOffset === runLength) {
+          runIndex += 1
+          runOffset = 0
+        }
+      }
+
+      if (maskIndex < masks.length) {
+        animationFrame = window.requestAnimationFrame(drawChunk)
+      } else {
+        context.putImageData(imageData, 0, 0)
+        setRenderingOverlay(false)
+      }
+    }
+
+    animationFrame = window.requestAnimationFrame(drawChunk)
+    return () => {
+      cancelled = true
+      if (animationFrame) window.cancelAnimationFrame(animationFrame)
+    }
+  }, [imageMatchesResult, maskVisibility, result])
+
+  return (
+    <section className="panel sam-segmentation-panel" aria-labelledby="sam-segmentation-title">
+      <div className="panel-header">
+        <div><span className="eyebrow">SAM2 VISUAL SEGMENTATION</span><h2 id="sam-segmentation-title">Image Segmentation</h2></div>
+        {result && <span className="recommendation-status">{result.data.mask_count} masks</span>}
+      </div>
+      <p className="sam-segmentation-disclaimer" role="note">SAM2 produces generic visual segmentation regions. These masks do not independently identify disaster damage, affected areas, or severity.</p>
+      <div className="sam-segmentation-controls">
+        <p className="recommendation-copy">{hasUploadedAsset ? <>Using uploaded image asset <strong>{assetId}</strong>. No second upload is required.</> : 'Upload an image and complete image upload before running segmentation.'}</p>
+        <button className="inventory-allocation-button" type="button" onClick={onRun} disabled={!hasUploadedAsset || loading}>
+          {loading ? 'Running segmentation...' : 'Run Segmentation'}
+        </button>
+      </div>
+      {loading && <p className="muted" role="status">Generating generic visual segmentation masks...</p>}
+      {error && <p className="inventory-feedback inventory-feedback-error" role="alert">{error}</p>}
+      {!loading && !error && !result && <p className="muted">No segmentation result yet. Run segmentation on the uploaded image to view masks.</p>}
+      {result && <>
+        <div className="sam-segmentation-summary">
+          <div><small>MODEL</small><strong>{result.data.model}</strong></div>
+          <div><small>MASK COUNT</small><strong>{result.data.mask_count}</strong></div>
+          <div><small>ORIGINAL DIMENSIONS</small><strong>{result.data.original_image_width} × {result.data.original_image_height}</strong></div>
+          <div><small>PROCESSED DIMENSIONS</small><strong>{result.data.image_width} × {result.data.image_height}</strong></div>
+        </div>
+        <p className="sam-segmentation-metric-note">Predicted IoU and stability score are model-generated segmentation metrics, not disaster confidence.</p>
+        {imagePreviewUrl && !previewFailed
+          ? <div className="sam-segmentation-preview">
+            <div className="sam-segmentation-image-layer">
+              <img
+                src={imagePreviewUrl}
+                alt={`Original image with SAM2 segmentation overlay${imageName ? `: ${imageName}` : ''}`}
+                onLoad={(event) => {
+                  const { naturalWidth, naturalHeight } = event.currentTarget
+                  setPreviewDimensions({ width: naturalWidth, height: naturalHeight })
+                }}
+                onError={() => setPreviewFailed(true)}
+              />
+              {imageMatchesResult && <canvas ref={canvasRef} className="sam-segmentation-canvas" aria-label="Transparent segmentation mask overlay" />}
+            </div>
+            {previewDimensions && !imageMatchesResult
+              ? <p className="inventory-feedback inventory-feedback-error" role="alert">The preview dimensions do not match this segmentation result, so the overlay is hidden.</p>
+              : renderingOverlay && <p className="muted" role="status">Rendering mask overlay...</p>}
+          </div>
+          : <p className="inventory-feedback inventory-feedback-error" role="alert">The original image preview is unavailable. Mask metadata remains available.</p>}
+        {result.data.masks.length > 0
+          ? <div className="sam-mask-list" aria-label="Segmentation masks">
+            {result.data.masks.map((mask, index) => {
+              const [red, green, blue] = segmentationMaskColor(index)
+              return <article className="sam-mask-card" key={`mask-${index}`}>
+                <label className="sam-mask-toggle">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(maskVisibility[index])}
+                    onChange={() => onToggleMask(index)}
+                    aria-label={`Show segmentation mask ${index + 1}`}
+                  />
+                  <span className="sam-mask-swatch" style={{ backgroundColor: `rgb(${red} ${green} ${blue})` }} />
+                  <strong>Mask {index + 1}</strong>
+                </label>
+                <div className="sam-mask-metadata">
+                  <span><small>AREA</small>{mask.area.toLocaleString()} px</span>
+                  <span><small>BOUNDING BOX (X, Y, W, H)</small>{mask.bbox.map((value) => Number(value.toFixed(2))).join(', ')}</span>
+                  <span><small>PREDICTED IOU</small>{mask.predicted_iou.toFixed(4)}</span>
+                  <span><small>STABILITY SCORE</small>{mask.stability_score.toFixed(4)}</span>
+                </div>
+              </article>
+            })}
+          </div>
+          : <p className="muted" role="status">Segmentation completed successfully; no masks were returned.</p>}
+      </>}
+    </section>
+  )
+}
+
 function App() {
   const [currentTime, setCurrentTime] = useState(() => new Date())
-  const [activeModule, setActiveModule] = useState('dashboard')
+  const [activeModule, setActiveModule] = useState('overview')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const imageInputRef = useRef(null)
+  const videoInputRef = useRef(null)
   const [selectedImage, setSelectedImage] = useState(null)
   const [imagePreviewUrl, setImagePreviewUrl] = useState('')
   const [imagePreviewError, setImagePreviewError] = useState(false)
   const [imageUploadLoading, setImageUploadLoading] = useState(false)
   const [imageUploadError, setImageUploadError] = useState('')
   const [imageUploadResult, setImageUploadResult] = useState(null)
+  const [selectedVideo, setSelectedVideo] = useState(null)
+  const [videoAssetId, setVideoAssetId] = useState('')
+  const [videoUploadLoading, setVideoUploadLoading] = useState(false)
+  const [videoTrackingLoading, setVideoTrackingLoading] = useState(false)
+  const [videoError, setVideoError] = useState('')
+  const [videoTrackingResult, setVideoTrackingResult] = useState(null)
+  const [videoMaxFrames, setVideoMaxFrames] = useState('90')
   const [imageClassificationLoading, setImageClassificationLoading] = useState(false)
   const [imageClassificationError, setImageClassificationError] = useState('')
   const [imageClassificationResult, setImageClassificationResult] = useState(null)
-  const [notice, setNotice] = useState('All systems are connected and ready for dispatch.')
+  const [segmentationLoading, setSegmentationLoading] = useState(false)
+  const [segmentationError, setSegmentationError] = useState('')
+  const [segmentationResult, setSegmentationResult] = useState(null)
+  const [segmentationMaskVisibility, setSegmentationMaskVisibility] = useState({})
+  const segmentationRequestId = useRef(0)
+  const [objectDetectionLatitude, setObjectDetectionLatitude] = useState('')
+  const [objectDetectionLongitude, setObjectDetectionLongitude] = useState('')
+  const [objectDetectionLocation, setObjectDetectionLocation] = useState('')
+  const [objectDetectionLoading, setObjectDetectionLoading] = useState(false)
+  const [objectDetectionError, setObjectDetectionError] = useState('')
+  const [objectDetectionModelUnavailable, setObjectDetectionModelUnavailable] = useState(false)
+  const [objectDetectionResult, setObjectDetectionResult] = useState(null)
+  const [objectDetectionCoordinatesSupplied, setObjectDetectionCoordinatesSupplied] = useState(false)
+  const [detectionHistory, setDetectionHistory] = useState([])
+  const [detectionHistoryLoading, setDetectionHistoryLoading] = useState(false)
+  const [detectionHistoryError, setDetectionHistoryError] = useState('')
+  const [detectionHeatmapFeatures, setDetectionHeatmapFeatures] = useState([])
+  const [detectionHeatmapLoading, setDetectionHeatmapLoading] = useState(false)
+  const [detectionHeatmapError, setDetectionHeatmapError] = useState('')
+  const [handoffDisasterId, setHandoffDisasterId] = useState('')
+  const [notice, setNotice] = useState('Command center ready. Use a workspace to begin.')
   const [hospitals, setHospitals] = useState([])
   const [hospitalsLoading, setHospitalsLoading] = useState(true)
   const [hospitalsError, setHospitalsError] = useState('')
   const [nearestHospitalResult, setNearestHospitalResult] = useState(null)
   const [nearestHospitalLoading, setNearestHospitalLoading] = useState(false)
   const [nearestHospitalError, setNearestHospitalError] = useState('')
-  const [nearestHospitalLatitude, setNearestHospitalLatitude] = useState('12.9716')
-  const [nearestHospitalLongitude, setNearestHospitalLongitude] = useState('77.5946')
+  const [nearestHospitalLatitude, setNearestHospitalLatitude] = useState('')
+  const [nearestHospitalLongitude, setNearestHospitalLongitude] = useState('')
   const [teams, setTeams] = useState([])
-  const [teamsLoading, setTeamsLoading] = useState(true)
+  const [teamsLoading, setTeamsLoading] = useState(false)
   const [teamsError, setTeamsError] = useState('')
+  const [teamSearchLatitude, setTeamSearchLatitude] = useState('')
+  const [teamSearchLongitude, setTeamSearchLongitude] = useState('')
+  const [teamSearchPerformed, setTeamSearchPerformed] = useState(false)
   const [resources, setResources] = useState([])
   const [resourcesLoading, setResourcesLoading] = useState(true)
   const [resourcesError, setResourcesError] = useState('')
@@ -479,8 +1822,8 @@ function App() {
   const [sheltersError, setSheltersError] = useState('')
   const [selectedShelterId, setSelectedShelterId] = useState('')
   const [shelterCapacity, setShelterCapacity] = useState('')
-  const [shelterNearestLatitude, setShelterNearestLatitude] = useState('12.9716')
-  const [shelterNearestLongitude, setShelterNearestLongitude] = useState('77.5946')
+  const [shelterNearestLatitude, setShelterNearestLatitude] = useState('')
+  const [shelterNearestLongitude, setShelterNearestLongitude] = useState('')
   const [nearestShelter, setNearestShelter] = useState(null)
   const [nearestShelterLoading, setNearestShelterLoading] = useState(false)
   const [nearestShelterError, setNearestShelterError] = useState('')
@@ -490,7 +1833,11 @@ function App() {
   const [nearestVehicleResult, setNearestVehicleResult] = useState(null)
   const [nearestVehicleLoading, setNearestVehicleLoading] = useState(false)
   const [nearestVehicleError, setNearestVehicleError] = useState('')
+  const [nearestVehicleLatitude, setNearestVehicleLatitude] = useState('')
+  const [nearestVehicleLongitude, setNearestVehicleLongitude] = useState('')
   const [missions, setMissions] = useState([])
+  const [missionsLoading, setMissionsLoading] = useState(true)
+  const [missionsError, setMissionsError] = useState('')
   const [missionRanking, setMissionRanking] = useState(null)
   const [missionRankingLoading, setMissionRankingLoading] = useState(true)
   const [missionRankingError, setMissionRankingError] = useState('')
@@ -506,15 +1853,17 @@ function App() {
   const [deploymentError, setDeploymentError] = useState('')
   const [deploymentSuccess, setDeploymentSuccess] = useState('')
   const [deploymentResult, setDeploymentResult] = useState(null)
+  const [aiHandoffNotice, setAiHandoffNotice] = useState('')
+  const [aiHandoffConfirmed, setAiHandoffConfirmed] = useState(false)
   const [detectionJson, setDetectionJson] = useState('')
   const [detectionPreview, setDetectionPreview] = useState(null)
   const [detectionError, setDetectionError] = useState('')
   const [detectionConfirmed, setDetectionConfirmed] = useState(false)
   const [deploymentTeamId, setDeploymentTeamId] = useState('')
   const [deploymentForm, setDeploymentForm] = useState({
-    disasterId: 'dashboard-deployment-demo',
-    destinationLatitude: '12.9716',
-    destinationLongitude: '77.5946',
+    disasterId: '',
+    destinationLatitude: '',
+    destinationLongitude: '',
     priority: 'MEDIUM',
     hospitalId: '',
     vehicleId: '',
@@ -528,9 +1877,12 @@ function App() {
   const [allocationResult, setAllocationResult] = useState(null)
   const [allocationLoading, setAllocationLoading] = useState(false)
   const [allocationError, setAllocationError] = useState('')
-  const [recommendationLatitude, setRecommendationLatitude] = useState('12.9716')
-  const [recommendationLongitude, setRecommendationLongitude] = useState('77.5946')
+  const [recommendationLatitude, setRecommendationLatitude] = useState('')
+  const [recommendationLongitude, setRecommendationLongitude] = useState('')
   const [recommendationType, setRecommendationType] = useState('')
+  const [recommendationDisasterId, setRecommendationDisasterId] = useState('')
+  const [recommendationDisasterType, setRecommendationDisasterType] = useState('')
+  const [recommendationSeverity, setRecommendationSeverity] = useState('')
   const [recommendationMissionId, setRecommendationMissionId] = useState('')
   const [recommendationQuantity, setRecommendationQuantity] = useState('')
   const [recommendationContext, setRecommendationContext] = useState(null)
@@ -543,16 +1895,23 @@ function App() {
   const [readinessLoading, setReadinessLoading] = useState(false)
   const [readinessError, setReadinessError] = useState('')
   const [routePlanningForm, setRoutePlanningForm] = useState({
-    originLatitude: '12.9716',
-    originLongitude: '77.5946',
-    destinationLatitude: '12.9352',
-    destinationLongitude: '77.6245',
-    riskTolerance: '',
-    candidateCount: '',
+    originLatitude: '',
+    originLongitude: '',
+    destinationLatitude: '',
+    destinationLongitude: '',
   })
   const [routePlanningResult, setRoutePlanningResult] = useState(null)
   const [routePlanningLoading, setRoutePlanningLoading] = useState(false)
   const [routePlanningError, setRoutePlanningError] = useState('')
+  const [riskForm, setRiskForm] = useState({
+    disasterId: '',
+    disasterType: '',
+    latitude: '',
+    longitude: '',
+    severity: '',
+    affectedPopulation: '',
+    criticalInfrastructure: false,
+  })
   const [selectedResourceId, setSelectedResourceId] = useState('')
   const [allocationQuantity, setAllocationQuantity] = useState('')
   const [inventoryAllocationLoading, setInventoryAllocationLoading] = useState(false)
@@ -592,9 +1951,6 @@ function App() {
     second: '2-digit',
     hour12: true,
   }).format(currentTime)
-  const currentHour = currentTime.getHours()
-  const greeting = currentHour < 12 ? 'Good morning' : currentHour < 18 ? 'Good afternoon' : 'Good evening'
-
   const fetchVehicles = async () => {
     setVehiclesLoading(true)
     setVehiclesError('')
@@ -618,19 +1974,36 @@ function App() {
     }
   }
 
-  const fetchAvailableTeams = async () => {
+  const fetchAvailableTeams = async (latitudeValue = teamSearchLatitude, longitudeValue = teamSearchLongitude) => {
+    const latitude = Number(latitudeValue)
+    const longitude = Number(longitudeValue)
+    if (!String(latitudeValue).trim() || !String(longitudeValue).trim() || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      setTeams([])
+      setTeamsError('Enter valid incident coordinates to search team availability.')
+      setTeamSearchPerformed(false)
+      setDeploymentTeamId('')
+      return
+    }
+
+    setTeamSearchLatitude(String(latitude))
+    setTeamSearchLongitude(String(longitude))
+    setTeamSearchPerformed(true)
     setTeamsLoading(true)
     setTeamsError('')
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/available-team?latitude=12.9716&longitude=77.5946')
+      const response = await fetch(`http://127.0.0.1:8000/available-team?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`)
+      const errorData = response.ok ? null : await response.json().catch(() => null)
 
       if (!response.ok) {
-        throw new Error(`Rescue team request failed with status ${response.status}`)
+        throw new Error(errorData?.detail || `Rescue team request failed with status ${response.status}`)
       }
 
       const data = await response.json()
-      setTeams(Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : [])
+      const nextTeams = Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : null
+      if (!nextTeams) throw new Error('Rescue team service returned an invalid response.')
+      setTeams(nextTeams)
+      setDeploymentTeamId((currentId) => nextTeams.some((team) => team.team_id === currentId) ? currentId : '')
     } catch (error) {
       setTeams([])
       setTeamsError(error instanceof Error ? error.message : 'Unable to load rescue teams.')
@@ -640,6 +2013,8 @@ function App() {
   }
 
   const fetchMissions = async () => {
+    setMissionsLoading(true)
+    setMissionsError('')
     try {
       const response = await fetch('http://127.0.0.1:8000/missions')
       if (!response.ok) {
@@ -650,7 +2025,10 @@ function App() {
       setMissions(Array.isArray(data) ? data : Array.isArray(data?.value) ? data.value : [])
     } catch (error) {
       setMissions([])
+      setMissionsError(error instanceof Error ? error.message : 'Unable to load missions.')
       setNotice(error instanceof Error ? error.message : 'Unable to load missions.')
+    } finally {
+      setMissionsLoading(false)
     }
   }
 
@@ -766,7 +2144,6 @@ function App() {
     }
 
     fetchHospitals()
-    fetchAvailableTeams()
     fetchResources()
     fetchVehicles()
     fetchShelters()
@@ -883,7 +2260,7 @@ function App() {
   const findNearestShelter = async () => {
     const latitude = Number(shelterNearestLatitude)
     const longitude = Number(shelterNearestLongitude)
-    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    if (!shelterNearestLatitude.trim() || !shelterNearestLongitude.trim() || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
       setNearestShelterError('Enter a valid latitude and longitude.')
       setNearestShelter(null)
       return
@@ -981,12 +2358,12 @@ function App() {
   
 
   const findNearestHospital = async () => {
-    navigateTo('hospital')
+    navigateTo('facilities')
     clearQuickActionResults()
     const latitude = Number(nearestHospitalLatitude)
     const longitude = Number(nearestHospitalLongitude)
 
-    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    if (!nearestHospitalLatitude.trim() || !nearestHospitalLongitude.trim() || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
       setNearestHospitalError('Enter a valid latitude and longitude.')
       setNearestHospitalResult(null)
       return
@@ -1013,13 +2390,21 @@ function App() {
   }
 
   const findNearestVehicle = async () => {
-    navigateTo('vehicles')
+    navigateTo('facilities')
     clearQuickActionResults()
+    const latitude = Number(nearestVehicleLatitude)
+    const longitude = Number(nearestVehicleLongitude)
+    if (!nearestVehicleLatitude.trim() || !nearestVehicleLongitude.trim() || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      setNearestVehicleError('Enter valid coordinates for the vehicle search.')
+      setNearestVehicleResult(null)
+      return
+    }
+
     setNearestVehicleLoading(true)
     setNearestVehicleError('')
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/nearest-vehicle?latitude=12.9716&longitude=77.5946')
+      const response = await fetch(`http://127.0.0.1:8000/nearest-vehicle?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`)
 
       if (!response.ok) {
         throw new Error(`Nearest vehicle request failed with status ${response.status}`)
@@ -1035,9 +2420,48 @@ function App() {
     }
   }
 
+  const handleAiRecommendation = (recommendation) => {
+    if (deployLoading) {
+      setNotice('Wait for the current deployment request to finish before starting an AI handoff.')
+      return
+    }
+
+    const priorityValues = { 1: 'HIGH', 2: 'MEDIUM', 3: 'LOW' }
+    const priority = priorityValues[recommendation?.priority]
+    if (!priority) {
+      setNotice('The AI response did not contain a supported priority recommendation.')
+      return
+    }
+
+    setDeploymentForm((currentForm) => ({ ...currentForm, priority }))
+    setDeploymentError('')
+    setDeploymentSuccess('')
+    setDeploymentResult(null)
+    setDeploymentTeamId('')
+    setTeams([])
+    setTeamsError('')
+    setTeamSearchPerformed(false)
+    setTeamSearchLatitude('')
+    setTeamSearchLongitude('')
+    setDetectionJson('')
+    setDetectionPreview(null)
+    setDetectionError('')
+    setDetectionConfirmed(false)
+    setAiHandoffConfirmed(false)
+
+    const handoffNotice = 'Confirm the real incident details, destination coordinates, and an available rescue team before creating a mission.'
+    setAiHandoffNotice(handoffNotice)
+    setNotice(`AI recommendation is ready for operator review. ${handoffNotice}`)
+    navigateTo('deployment')
+  }
+
   const deployTeam = async () => {
     navigateTo('deployment')
     clearQuickActionResults()
+    if (aiHandoffNotice && !aiHandoffConfirmed) {
+      setDeploymentError('Confirm the incident details, destination coordinates, and rescue team before creating a mission.')
+      return
+    }
     const destinationLatitude = Number(deploymentForm.destinationLatitude)
     const destinationLongitude = Number(deploymentForm.destinationLongitude)
 
@@ -1047,6 +2471,10 @@ function App() {
     }
     if (!deploymentForm.disasterId.trim()) {
       setDeploymentError('Enter a disaster ID before deploying.')
+      return
+    }
+    if (!deploymentForm.destinationLatitude.trim() || !deploymentForm.destinationLongitude.trim()) {
+      setDeploymentError('Enter destination latitude and longitude before deploying.')
       return
     }
     if (!Number.isFinite(destinationLatitude) || destinationLatitude < -90 || destinationLatitude > 90 || !Number.isFinite(destinationLongitude) || destinationLongitude < -180 || destinationLongitude > 180) {
@@ -1098,12 +2526,20 @@ function App() {
       setSelectedAllocationMissionId(data.mission_id)
       setDeploymentSuccess(`Mission ${data.mission_id} created successfully${detectionPreview ? ` from detection ${detectionPreview.detection_id}` : ''}.`)
       setNotice(`Mission ${data.mission_id} assigned to ${data.team_id}.`)
+      setAiHandoffNotice('')
+      setAiHandoffConfirmed(false)
+      setTeamSearchLatitude(String(data.destination_latitude))
+      setTeamSearchLongitude(String(data.destination_longitude))
       if (detectionPreview) {
         setDetectionConfirmed(false)
         setDetectionPreview(null)
         setDetectionJson('')
       }
-      await Promise.all([fetchAvailableTeams(), fetchMissions(), fetchMissionRanking()])
+      await Promise.all([
+        fetchAvailableTeams(data.destination_latitude, data.destination_longitude),
+        fetchMissions(),
+        fetchMissionRanking(),
+      ])
     } catch (error) {
       setDeploymentError(error instanceof Error ? error.message : 'Unable to deploy rescue team.')
     } finally {
@@ -1111,14 +2547,16 @@ function App() {
     }
   }
 
-  const validateDetectionForPrefill = () => {
+  const validateDetectionForPrefill = (input = detectionJson) => {
+    setAiHandoffNotice('')
+    setAiHandoffConfirmed(false)
     setDetectionError('')
     setDeploymentError('')
     setDeploymentSuccess('')
     setDeploymentResult(null)
     setDetectionConfirmed(false)
     try {
-      const candidate = JSON.parse(detectionJson)
+      const candidate = JSON.parse(input)
       if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
         throw new Error('Detection input must be a JSON object.')
       }
@@ -1173,46 +2611,19 @@ function App() {
         destinationLatitude: String(normalized.latitude),
         destinationLongitude: String(normalized.longitude),
       }))
+      setTeams([])
+      setTeamSearchPerformed(false)
+      setDeploymentTeamId('')
       setNotice(`Detection ${normalized.detection_id} validated. Review and confirm mission creation.`)
+      return true
     } catch (error) {
       setDetectionPreview(null)
       setDetectionError(error instanceof Error ? error.message : 'Detection JSON is invalid.')
+      return false
     }
   }
 
-  const allocateResource = async () => {
-    navigateTo('allocation')
-    clearQuickActionResults()
-    setAllocationLoading(true)
-    setAllocationError('')
-
-    try {
-      const response = await fetch('http://127.0.0.1:8000/allocate-resource', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          disaster_id: 'dashboard-allocation-demo',
-          disaster_type: 'FLOOD',
-          latitude: 12.9716,
-          longitude: 77.5946,
-          severity: 4,
-          required_specialization: null,
-        }),
-      })
-
-      if (!response.ok) {
-        throw new Error(`Resource allocation request failed with status ${response.status}`)
-      }
-
-      const data = await response.json()
-      setAllocationResult(data)
-      setNotice(`Resources allocated: ${data.recommended_hospital.name} and ${data.recommended_rescue_team.name}.`)
-    } catch (error) {
-      setAllocationError(error instanceof Error ? error.message : 'Unable to allocate resources.')
-    } finally {
-      setAllocationLoading(false)
-    }
-  }
+  const allocateResource = () => navigateTo('resources')
 
   const assessMissionReadiness = async () => {
     const requirements = resourceTypes
@@ -1266,6 +2677,7 @@ function App() {
   const recommendResources = async () => {
     const latitude = Number(recommendationLatitude)
     const longitude = Number(recommendationLongitude)
+    const severity = Number(recommendationSeverity)
     const quantity = recommendationQuantity === '' ? undefined : Number(recommendationQuantity)
 
     if (recommendationQuantity !== '' && (!Number.isInteger(quantity) || quantity < 1)) {
@@ -1282,12 +2694,25 @@ function App() {
       return
     }
 
-    if (!recommendationMissionId && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180)) {
-      setRecommendationError('Enter a valid latitude and longitude.')
+    if (!recommendationMissionId && (!recommendationDisasterId.trim() || !recommendationDisasterType.trim())) {
+      setRecommendationError('Enter the verified disaster ID and type for a location-based recommendation.')
       setRecommendedResources([])
       setRecommendationContext(null)
       return
     }
+    if (!recommendationMissionId && (!recommendationLatitude.trim() || !recommendationLongitude.trim() || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180)) {
+      setRecommendationError('Enter valid verified coordinates.')
+      setRecommendedResources([])
+      setRecommendationContext(null)
+      return
+    }
+    if (!recommendationMissionId && (!Number.isInteger(severity) || severity < 1 || severity > 5)) {
+      setRecommendationError('Enter a whole-number severity from 1 to 5.')
+      setRecommendedResources([])
+      setRecommendationContext(null)
+      return
+    }
+    if (recommendationLoading) return
 
     setRecommendationLoading(true)
     setRecommendationError('')
@@ -1301,11 +2726,11 @@ function App() {
           ...(recommendationType ? { resource_type: recommendationType } : {}),
           ...(quantity !== undefined ? { quantity } : {}),
         } : {
-          disaster_id: 'dashboard-resource-search',
-          disaster_type: 'RESOURCE_SEARCH',
+          disaster_id: recommendationDisasterId.trim(),
+          disaster_type: recommendationDisasterType.trim(),
           latitude,
           longitude,
-          severity: 3,
+          severity,
           required_specialization: null,
           ...(recommendationType ? { resource_type: recommendationType } : {}),
         }),
@@ -1509,67 +2934,56 @@ function App() {
     }
   }
 
-  const optimizeRoute = async () => {
-    navigateTo('route')
-    clearQuickActionResults()
-    setRouteLoading(true)
-    setRouteError('')
-
-    try {
-      const response = await fetch('http://127.0.0.1:8000/calculate-route', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          origin_latitude: 12.9716,
-          origin_longitude: 77.5946,
-          destination_latitude: 12.9352,
-          destination_longitude: 77.6245,
-          disaster_id: 'dashboard-route-demo',
-        }),
-      })
-
-      if (!response.ok) {
-        throw new Error(`Route request failed with status ${response.status}`)
-      }
-
-      const data = await response.json()
-      setRouteResult(data)
-      setNotice(`Route optimized: ${data.distance_km} km, ${data.estimated_duration_minutes} min.`)
-    } catch (error) {
-      setRouteError(error instanceof Error ? error.message : 'Unable to optimize route.')
-    } finally {
-      setRouteLoading(false)
-    }
-  }
+  const optimizeRoute = () => navigateTo('facilities')
 
   const calculateRiskPriority = async () => {
-    navigateTo('dashboard')
-    clearQuickActionResults()
+    const latitude = Number(riskForm.latitude)
+    const longitude = Number(riskForm.longitude)
+    const severity = Number(riskForm.severity)
+    const affectedPopulation = Number(riskForm.affectedPopulation)
+    if (!riskForm.disasterId.trim() || !riskForm.disasterType.trim()) {
+      setRiskError('Enter the verified disaster ID and type.')
+      return
+    }
+    if (!riskForm.latitude.trim() || !riskForm.longitude.trim() || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      setRiskError('Enter valid verified latitude and longitude.')
+      return
+    }
+    if (!Number.isInteger(severity) || severity < 1 || severity > 5) {
+      setRiskError('Enter a whole-number severity from 1 to 5.')
+      return
+    }
+    if (!riskForm.affectedPopulation.trim() || !Number.isInteger(affectedPopulation) || affectedPopulation < 0) {
+      setRiskError('Enter a non-negative whole-number affected population.')
+      return
+    }
+    if (riskLoading) return
+
     setRiskLoading(true)
     setRiskError('')
+    setRiskResult(null)
 
     try {
       const response = await fetch('http://127.0.0.1:8000/risk-priority', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          disaster_id: 'dashboard-risk-demo',
-          disaster_type: 'FLOOD',
-          latitude: 12.9716,
-          longitude: 77.5946,
-          severity: 4,
-          affected_population: 5000,
-          critical_infrastructure: true,
+          disaster_id: riskForm.disasterId.trim(),
+          disaster_type: riskForm.disasterType.trim(),
+          latitude,
+          longitude,
+          severity,
+          affected_population: affectedPopulation,
+          critical_infrastructure: riskForm.criticalInfrastructure,
         }),
       })
+      const data = await response.json().catch(() => null)
 
       if (!response.ok) {
-        throw new Error(`Risk priority request failed with status ${response.status}`)
+        throw new Error(data?.detail || `Risk priority request failed with status ${response.status}`)
       }
-
-      const data = await response.json()
       setRiskResult(data)
-      setNotice(`Risk priority calculated: ${data.priority_level}, risk score ${data.risk_score}.`)
+      setNotice(`Risk priority calculated for ${data.disaster_id}: ${data.priority_level}, score ${data.risk_score}.`)
       await fetchMissionRanking()
     } catch (error) {
       setRiskError(error instanceof Error ? error.message : 'Unable to calculate risk priority.')
@@ -1583,47 +2997,17 @@ function App() {
     const originLongitude = Number(routePlanningForm.originLongitude)
     const destinationLatitude = Number(routePlanningForm.destinationLatitude)
     const destinationLongitude = Number(routePlanningForm.destinationLongitude)
-    const riskTolerance = routePlanningForm.riskTolerance === '' ? undefined : Number(routePlanningForm.riskTolerance)
-    const candidateCount = routePlanningForm.candidateCount === '' ? 0 : Number(routePlanningForm.candidateCount)
-
     const validLatitude = (value) => Number.isFinite(value) && value >= -90 && value <= 90
     const validLongitude = (value) => Number.isFinite(value) && value >= -180 && value <= 180
-    if (!validLatitude(originLatitude) || !validLongitude(originLongitude) || !validLatitude(destinationLatitude) || !validLongitude(destinationLongitude)) {
+    if (!routePlanningForm.originLatitude.trim() || !routePlanningForm.originLongitude.trim() || !routePlanningForm.destinationLatitude.trim() || !routePlanningForm.destinationLongitude.trim() || !validLatitude(originLatitude) || !validLongitude(originLongitude) || !validLatitude(destinationLatitude) || !validLongitude(destinationLongitude)) {
       setRoutePlanningError('Enter valid origin and destination coordinates.')
       setRoutePlanningResult(null)
       return
     }
-    if (riskTolerance !== undefined && (!Number.isFinite(riskTolerance) || riskTolerance < 0 || riskTolerance > 1)) {
-      setRoutePlanningError('Risk tolerance must be between 0 and 1.')
-      setRoutePlanningResult(null)
-      return
-    }
-    if (!Number.isInteger(candidateCount) || candidateCount < 0 || candidateCount > 6) {
-      setRoutePlanningError('Candidate count must be between 1 and 6, or left blank.')
-      setRoutePlanningResult(null)
-      return
-    }
-
-    const radians = (value) => value * Math.PI / 180
-    const latitudeDelta = radians(destinationLatitude - originLatitude)
-    const longitudeDelta = radians(destinationLongitude - originLongitude)
-    const originLatitudeRadians = radians(originLatitude)
-    const destinationLatitudeRadians = radians(destinationLatitude)
-    const haversine = 2 * 6371 * Math.asin(Math.sqrt(
-      Math.sin(latitudeDelta / 2) ** 2
-      + Math.cos(originLatitudeRadians) * Math.cos(destinationLatitudeRadians) * Math.sin(longitudeDelta / 2) ** 2,
-    ))
-    const candidates = candidateCount > 0
-      ? Array.from({ length: candidateCount }, (_, index) => ({
-        route_id: `dashboard-route-${index + 1}`,
-        distance_km: Number((haversine * (1 + index * 0.06)).toFixed(2)),
-        estimated_duration_minutes: Number(((haversine * (1 + index * 0.06) / 35) * 60).toFixed(2)),
-        route_risk_score: Number(Math.max(0.08, 0.42 - index * 0.07).toFixed(4)),
-      }))
-      : undefined
 
     setRoutePlanningLoading(true)
     setRoutePlanningError('')
+    setRoutePlanningResult(null)
     try {
       const response = await fetch('http://127.0.0.1:8000/calculate-route', {
         method: 'POST',
@@ -1633,15 +3017,13 @@ function App() {
           origin_longitude: originLongitude,
           destination_latitude: destinationLatitude,
           destination_longitude: destinationLongitude,
-          ...(riskTolerance !== undefined ? { risk_tolerance: riskTolerance } : {}),
-          ...(candidates ? { route_candidates: candidates } : {}),
         }),
       })
       const data = await response.json().catch(() => null)
       if (!response.ok) {
         throw new Error(data?.detail || `Route planning request failed with status ${response.status}`)
       }
-      setRoutePlanningResult({ data, riskAware: Boolean(candidates) })
+      setRoutePlanningResult(data)
     } catch (error) {
       setRoutePlanningResult(null)
       setRoutePlanningError(error instanceof Error ? error.message : 'Unable to plan rescue route.')
@@ -1737,12 +3119,28 @@ function App() {
     if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl)
   }, [imagePreviewUrl])
 
+  const clearSegmentation = () => {
+    segmentationRequestId.current += 1
+    setSegmentationLoading(false)
+    setSegmentationError('')
+    setSegmentationResult(null)
+    setSegmentationMaskVisibility({})
+  }
+
   const handleImageSelection = (event) => {
     const file = event.currentTarget.files?.[0]
+    clearSegmentation()
     setImageUploadError('')
     setImageUploadResult(null)
     setImageClassificationError('')
     setImageClassificationResult(null)
+    setObjectDetectionError('')
+    setObjectDetectionModelUnavailable(false)
+    setObjectDetectionResult(null)
+    setObjectDetectionCoordinatesSupplied(false)
+    setObjectDetectionLatitude('')
+    setObjectDetectionLongitude('')
+    setObjectDetectionLocation('')
     setImagePreviewError(false)
     if (!file) {
       setSelectedImage(null)
@@ -1761,14 +3159,41 @@ function App() {
     setSelectedImage(file)
   }
 
+  const resetImageWorkflow = () => {
+    if (imageUploadLoading || imageClassificationLoading) return
+    clearSegmentation()
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl)
+    setSelectedImage(null)
+    setImagePreviewUrl('')
+    setImagePreviewError(false)
+    setImageUploadError('')
+    setImageUploadResult(null)
+    setImageClassificationError('')
+    setImageClassificationResult(null)
+    setObjectDetectionError('')
+    setObjectDetectionModelUnavailable(false)
+    setObjectDetectionResult(null)
+    setObjectDetectionCoordinatesSupplied(false)
+    setObjectDetectionLatitude('')
+    setObjectDetectionLongitude('')
+    setObjectDetectionLocation('')
+    if (imageInputRef.current) imageInputRef.current.value = ''
+  }
+
   const uploadSelectedImage = async (event) => {
     event.preventDefault()
     if (!selectedImage || imageUploadLoading) return
+    clearSegmentation()
     setImageUploadLoading(true)
     setImageUploadError('')
     setImageUploadResult(null)
     setImageClassificationError('')
     setImageClassificationResult(null)
+    setObjectDetectionError('')
+    setObjectDetectionModelUnavailable(false)
+    setObjectDetectionResult(null)
+    setObjectDetectionCoordinatesSupplied(false)
+    setHandoffDisasterId('')
     const formData = new FormData()
     formData.append('file', selectedImage)
     try {
@@ -1789,6 +3214,117 @@ function App() {
     } finally {
       setImageUploadLoading(false)
     }
+  }
+
+  const handleVideoSelection = (event) => {
+    const file = event.currentTarget.files?.[0]
+    setSelectedVideo(null)
+    setVideoAssetId('')
+    setVideoError('')
+    setVideoTrackingResult(null)
+
+    if (!file) return
+    if (!/\.(mp4|mov|avi)$/i.test(file.name)) {
+      setVideoError('Choose a video with an MP4, MOV, or AVI extension.')
+      event.currentTarget.value = ''
+      return
+    }
+
+    setSelectedVideo(file)
+  }
+
+  const videoResponseError = (data, fallback) => {
+    const detail = data?.detail ?? data?.message
+    if (typeof detail === 'string') return detail
+    if (detail !== undefined && detail !== null) {
+      return JSON.stringify(detail) || fallback
+    }
+    return fallback
+  }
+
+  const uploadSelectedVideo = async () => {
+    if (!selectedVideo || videoUploadLoading || videoTrackingLoading) return
+
+    setVideoUploadLoading(true)
+    setVideoError('')
+    setVideoAssetId('')
+    setVideoTrackingResult(null)
+    const formData = new FormData()
+    formData.append('file', selectedVideo)
+
+    try {
+      const response = await fetch('http://127.0.0.1:8000/upload-video', {
+        method: 'POST',
+        body: formData,
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(videoResponseError(data, `Video upload failed with status ${response.status}.`))
+      }
+      if (typeof data?.asset_id !== 'string' || !data.asset_id.trim()) {
+        throw new Error('The video upload service returned an incomplete response.')
+      }
+      setVideoAssetId(data.asset_id)
+    } catch (error) {
+      setVideoError(error instanceof TypeError
+        ? `Could not connect to the video upload service. ${error.message}`
+        : error instanceof Error ? error.message : 'The video could not be uploaded.')
+    } finally {
+      setVideoUploadLoading(false)
+    }
+  }
+
+  const runVideoTracking = async () => {
+    if (!videoAssetId || videoUploadLoading || videoTrackingLoading) return
+
+    const maxFrames = Number(videoMaxFrames)
+    if (!Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > 3000) {
+      setVideoError('Maximum frames must be a whole number between 1 and 3000.')
+      setVideoTrackingResult(null)
+      return
+    }
+
+    setVideoTrackingLoading(true)
+    setVideoError('')
+    setVideoTrackingResult(null)
+
+    try {
+      const response = await fetch('http://127.0.0.1:8000/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asset_id: videoAssetId, max_frames: maxFrames }),
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(videoResponseError(data, `Video tracking failed with status ${response.status}.`))
+      }
+      if (
+        !data || typeof data !== 'object' || Array.isArray(data)
+        || !Number.isInteger(data.frames_processed)
+        || !Number.isInteger(data.frames_with_detections)
+        || !Number.isInteger(data.unique_tracks)
+        || !Array.isArray(data.detections)
+      ) {
+        throw new Error('The tracking service returned an incomplete response.')
+      }
+      setVideoTrackingResult(data)
+    } catch (error) {
+      setVideoError(error instanceof TypeError
+        ? `Could not connect to the video tracking service. ${error.message}`
+        : error instanceof Error ? error.message : 'Video tracking could not be completed.')
+    } finally {
+      setVideoTrackingLoading(false)
+    }
+  }
+
+  const clearVideoWorkflow = () => {
+    if (videoUploadLoading || videoTrackingLoading) return
+    setSelectedVideo(null)
+    setVideoAssetId('')
+    setVideoError('')
+    setVideoTrackingResult(null)
+    setVideoMaxFrames('90')
+    if (videoInputRef.current) videoInputRef.current.value = ''
   }
 
   const classifyUploadedImage = async () => {
@@ -1834,42 +3370,241 @@ function App() {
     }
   }
 
-  const navigateTo = (moduleId) => {
-    setActiveModule(moduleId)
-    document.getElementById(moduleId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const runSegmentation = async () => {
+    const assetId = imageUploadResult?.assetId?.trim()
+    if (!assetId || segmentationLoading) return
+
+    const requestId = ++segmentationRequestId.current
+    setSegmentationLoading(true)
+    setSegmentationError('')
+    setSegmentationResult(null)
+    setSegmentationMaskVisibility({})
+
+    try {
+      const response = await fetch('http://127.0.0.1:8000/segment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asset_id: assetId }),
+      })
+      const data = await response.json().catch(() => null)
+      if (requestId !== segmentationRequestId.current) return
+      if (!response.ok) {
+        throw new Error(typeof data?.detail === 'string'
+          ? data.detail
+          : `Segmentation request failed with status ${response.status}.`)
+      }
+      if (data === null) {
+        throw new Error('The segmentation service returned invalid JSON.')
+      }
+
+      const validated = validateSegmentationResponse(data)
+      setSegmentationResult({ assetId, ...validated })
+      setSegmentationMaskVisibility(Object.fromEntries(data.masks.map((_, index) => [index, true])))
+    } catch (error) {
+      if (requestId !== segmentationRequestId.current) return
+      setSegmentationResult(null)
+      setSegmentationError(error instanceof TypeError
+        ? `Could not connect to the segmentation service. ${error.message}`
+        : error instanceof Error ? error.message : 'Segmentation could not be completed.')
+    } finally {
+      if (requestId === segmentationRequestId.current) setSegmentationLoading(false)
+    }
+  }
+
+  const toggleSegmentationMask = (maskIndex) => {
+    setSegmentationMaskVisibility((currentVisibility) => ({
+      ...currentVisibility,
+      [maskIndex]: !currentVisibility[maskIndex],
+    }))
+  }
+
+  const runObjectDetection = async () => {
+    if (!imageUploadResult?.assetId || objectDetectionLoading) return
+
+    const latitudeText = objectDetectionLatitude.trim()
+    const longitudeText = objectDetectionLongitude.trim()
+    if (Boolean(latitudeText) !== Boolean(longitudeText)) {
+      setObjectDetectionError('Enter both incident coordinates, or leave both blank.')
+      setObjectDetectionResult(null)
+      return
+    }
+
+    const coordinatesSupplied = Boolean(latitudeText && longitudeText)
+    const latitude = Number(latitudeText)
+    const longitude = Number(longitudeText)
+    if (coordinatesSupplied && (
+      !Number.isFinite(latitude) || latitude < -90 || latitude > 90
+      || !Number.isFinite(longitude) || longitude < -180 || longitude > 180
+    )) {
+      setObjectDetectionError('Enter a latitude from -90 to 90 and longitude from -180 to 180.')
+      setObjectDetectionResult(null)
+      return
+    }
+
+    const payload = {
+      asset_id: imageUploadResult.assetId,
+      ...(coordinatesSupplied ? { coordinates: { lat: latitude, lng: longitude } } : {}),
+      ...(objectDetectionLocation.trim() ? { location: objectDetectionLocation.trim() } : {}),
+    }
+
+    setObjectDetectionLoading(true)
+    setObjectDetectionError('')
+    setObjectDetectionModelUnavailable(false)
+    setObjectDetectionResult(null)
+    setObjectDetectionCoordinatesSupplied(false)
+    setHandoffDisasterId('')
+
+    try {
+      const response = await fetch('http://127.0.0.1:8000/detect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        if (response.status === 503) {
+          setObjectDetectionModelUnavailable(true)
+          throw new Error('The object-detection model is unavailable. Check the backend configuration and try again.')
+        }
+        const detail = typeof data?.detail === 'string' ? data.detail : `Object detection failed with status ${response.status}.`
+        throw new Error(detail)
+      }
+      if (
+        !data || typeof data !== 'object' || Array.isArray(data)
+        || typeof data.incident_id !== 'string'
+        || typeof data.disaster !== 'string'
+        || typeof data.coordinates !== 'object'
+        || data.coordinates === null
+      ) {
+        throw new Error('The object-detection service returned an incomplete incident response.')
+      }
+      setObjectDetectionResult(data)
+      setObjectDetectionCoordinatesSupplied(coordinatesSupplied)
+      await Promise.all([fetchDetectionHistory(), fetchDetectionHeatmap()])
+    } catch (error) {
+      setObjectDetectionError(error instanceof TypeError
+        ? `Could not connect to the object-detection service. ${error.message}`
+        : error instanceof Error ? error.message : 'Object detection could not be completed.')
+    } finally {
+      setObjectDetectionLoading(false)
+    }
+  }
+
+  const fetchDetectionHistory = async () => {
+    setDetectionHistoryLoading(true)
+    setDetectionHistoryError('')
+    try {
+      const response = await fetch('http://127.0.0.1:8000/detections?limit=100')
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(typeof data?.detail === 'string' ? data.detail : `Detection history request failed with status ${response.status}.`)
+      }
+      if (!Array.isArray(data)) {
+        throw new Error('The detection history service returned an invalid response.')
+      }
+      setDetectionHistory(data)
+    } catch (error) {
+      setDetectionHistory([])
+      setDetectionHistoryError(error instanceof Error ? error.message : 'Unable to load detection history.')
+    } finally {
+      setDetectionHistoryLoading(false)
+    }
+  }
+
+  const fetchDetectionHeatmap = async () => {
+    setDetectionHeatmapLoading(true)
+    setDetectionHeatmapError('')
+    try {
+      const response = await fetch('http://127.0.0.1:8000/heatmap')
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(typeof data?.detail === 'string' ? data.detail : `Detection location request failed with status ${response.status}.`)
+      }
+      if (data?.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
+        throw new Error('The detection location service returned invalid GeoJSON.')
+      }
+      setDetectionHeatmapFeatures(data.features)
+    } catch (error) {
+      setDetectionHeatmapFeatures([])
+      setDetectionHeatmapError(error instanceof Error ? error.message : 'Unable to load detection locations.')
+    } finally {
+      setDetectionHeatmapLoading(false)
+    }
+  }
+
+  const prepareDetectionMissionHandoff = () => {
+    const latitude = objectDetectionResult?.coordinates?.lat
+    const longitude = objectDetectionResult?.coordinates?.lng
+    if (
+      !objectDetectionResult
+      || !objectDetectionCoordinatesSupplied
+      || !hasValidIncidentCoordinates(latitude, longitude)
+      || !handoffDisasterId.trim()
+    ) return
+    const detection = {
+      detection_id: objectDetectionResult.incident_id,
+      disaster_id: handoffDisasterId.trim(),
+      disaster_type: objectDetectionResult.disaster,
+      latitude,
+      longitude,
+      ...(objectDetectionResult.confidence !== undefined ? { confidence: objectDetectionResult.confidence } : {}),
+    }
+    const adapterJson = JSON.stringify(detection, null, 2)
+    setDetectionJson(adapterJson)
+    if (!validateDetectionForPrefill(adapterJson)) return
+    setTeamSearchLatitude(String(detection.latitude))
+    setTeamSearchLongitude(String(detection.longitude))
+    fetchAvailableTeams(detection.latitude, detection.longitude)
+    setNotice('Detection prepared for mission review. Verify the disaster ID and incident details, select an available team, and confirm before creating a mission.')
+    navigateTo('deployment')
   }
 
   useEffect(() => {
-    const sections = navigationItems.map((item) => document.getElementById(item.id)).filter(Boolean)
-    const updateActiveSection = () => {
-      const visibleSections = sections.map((section) => ({ section, rect: section.getBoundingClientRect() })).filter(({ rect }) => rect.bottom > 132 && rect.top < window.innerHeight)
-      const currentSection = visibleSections.filter(({ rect }) => rect.top < 132).sort((first, second) => second.rect.top - first.rect.top)[0]
-      const selectedSection = currentSection || visibleSections.sort((first, second) => first.rect.top - second.rect.top)[0]
-      if (selectedSection) setActiveModule(selectedSection.section.id)
+    if (activeModule !== 'analysis') return
+    fetchDetectionHistory()
+    fetchDetectionHeatmap()
+  }, [activeModule])
+
+  const navigateTo = (moduleId) => {
+    const workspaceByModule = {
+      dashboard: 'overview',
+      deployment: 'missions',
+      allocation: 'resources',
+      hospital: 'facilities',
+      route: 'facilities',
+      teams: 'missions',
+      vehicles: 'facilities',
+      shelters: 'facilities',
+      'tactical-copilot': 'analysis',
     }
-    const observer = new IntersectionObserver(updateActiveSection, { rootMargin: '-132px 0px -20% 0px', threshold: [0.05, 0.35, 0.7] })
-    const handleScroll = () => updateActiveSection()
-    window.addEventListener('scroll', handleScroll, { passive: true })
-    sections.forEach((section) => observer.observe(section))
-    updateActiveSection()
-    return () => {
-      window.removeEventListener('scroll', handleScroll)
-      observer.disconnect()
-    }
-  }, [])
+    setActiveModule(workspaceByModule[moduleId] || moduleId)
+    setSidebarOpen(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   return (
     <main className="app-shell">
-      <header className="topbar"><div className="brand-lockup"><div className="brand-mark"><Icon>✦</Icon></div><div><strong>GeoGuardian <em>AI</em></strong><span>Emergency Rescue Command Center</span></div></div><div className="topbar-meta"><div className="command-time"><span className="live-clock"><i className="pulse-dot" /> LIVE</span><strong>{currentClock}</strong><small>{currentDate}</small></div><div className="system-status"><span className="pulse-dot" /><span><small>SYSTEM STATUS</small>Operational</span></div><button className="profile-button" type="button" aria-label="Open user profile">AC<span>▾</span></button></div></header>
+      <header className="topbar"><div className="brand-lockup"><div className="brand-mark"><Icon>✦</Icon></div><div><strong>GeoGuardian <em>AI</em></strong><span>Emergency Rescue Command Center</span></div></div><div className="topbar-meta"><div className="command-time"><span className="live-clock"><i className="pulse-dot" /> LOCAL CLOCK</span><strong>{currentClock}</strong><small>{currentDate}</small></div><div className="system-status"><span className="pulse-dot" /><span><small>SYSTEM STATUS</small>Operational</span></div><button className="profile-button" type="button" aria-label="Open user profile">AC<span>▾</span></button></div></header>
       <div className="workspace-shell">
-        <div className="dashboard-content">
-        <section className="welcome-row"><div><span className="eyebrow">COMMAND CENTER / OVERVIEW</span><h1>{greeting}, Commander.</h1><p>Real-time operational overview for the metropolitan response network.</p></div><div className="weather"><span className="weather-icon">☼</span><div><strong>28°C</strong><span>Clear skies · Visibility 12 km</span></div></div></section>
-        <section className="panel" aria-labelledby="image-upload-title" style={{ marginBottom: 22 }}>
+        <button className="sidebar-toggle" type="button" aria-expanded={sidebarOpen} aria-controls="command-sidebar" onClick={() => setSidebarOpen((open) => !open)}><Icon>☰</Icon> Workspaces</button>
+        {sidebarOpen && <button className="sidebar-scrim" type="button" aria-label="Close workspace navigation" onClick={() => setSidebarOpen(false)} />}
+        <aside id="command-sidebar" className={`command-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Main navigation">
+          <div className="sidebar-heading"><span className="eyebrow">WORKSPACES</span><strong>Response Desk</strong></div>
+          <nav aria-label="Workspaces">{workspaceNavigationItems.map((item) => <button key={item.id} type="button" className={`sidebar-link ${activeModule === item.id ? 'active' : ''}`} aria-current={activeModule === item.id ? 'page' : undefined} onClick={() => navigateTo(item.id)}><Icon>{item.icon}</Icon><span>{item.label}</span></button>)}</nav>
+          <div className="sidebar-note">Recommendations are advisory. Confirm incident details and operational data before action.</div>
+        </aside>
+        <div className={`dashboard-content workspace-${activeModule}`}>
+        {operationalDataWorkspaceIds.has(activeModule) && <aside className="simulated-data-notice" aria-labelledby="simulated-data-notice-title">
+          <strong id="simulated-data-notice-title">DEMO DATA / SIMULATED</strong>
+          <p>Hospitals, shelters, rescue teams, vehicles, and inventory are deterministic demo records. Their locations, capacities, inventory, and availability/status values are not verified real-world information. Route results are deterministic estimates, not live navigation. Mission or allocation updates change application records only and do not confirm real-world deployment or availability.</p>
+        </aside>}
+        <section className="welcome-row"><div><span className="eyebrow">COMMAND CENTER / OVERVIEW</span><h1>Overview</h1><p>Operational records and available response data.</p></div></section>
+        <section className="panel image-analysis-panel" aria-labelledby="image-upload-title" style={{ marginBottom: 22 }}>
           <div className="panel-header"><div><span className="eyebrow">IMAGE INGESTION</span><h2 id="image-upload-title">Image Upload</h2></div></div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 18, alignItems: 'start' }}>
             <form onSubmit={uploadSelectedImage} style={{ display: 'grid', gap: 12 }}>
               <label htmlFor="dashboard-image-file" style={{ display: 'grid', gap: 7, color: 'var(--muted)', font: "9px 'DM Mono', monospace" }}>Select one JPG, PNG, or TIFF image
-                <input id="dashboard-image-file" type="file" accept=".jpg,.jpeg,.png,.tif,.tiff,image/jpeg,image/png,image/tiff,image/geotiff" onChange={handleImageSelection} disabled={imageUploadLoading} style={{ width: '100%', color: 'var(--text)', font: "10px 'DM Mono', monospace" }} />
+                <input ref={imageInputRef} id="dashboard-image-file" type="file" accept=".jpg,.jpeg,.png,.tif,.tiff,image/jpeg,image/png,image/tiff,image/geotiff" onChange={handleImageSelection} disabled={imageUploadLoading} style={{ width: '100%', color: 'var(--text)', font: "10px 'DM Mono', monospace" }} />
               </label>
               {selectedImage && <span className="muted" style={{ overflowWrap: 'anywhere' }}>Selected: {selectedImage.name}</span>}
               <button className="inventory-allocation-button" type="submit" disabled={!selectedImage || imageUploadLoading} style={{ justifySelf: 'start' }}>{imageUploadLoading ? 'Uploading image...' : 'Upload Image'}</button>
@@ -1881,6 +3616,7 @@ function App() {
                 <div>Size: {imageUploadResult.bytes.toLocaleString()} bytes</div>
               </div>}
               <button className="inventory-allocation-button" type="button" onClick={classifyUploadedImage} disabled={!imageUploadResult || imageClassificationLoading} style={{ justifySelf: 'start' }}>{imageClassificationLoading ? 'Classifying image...' : 'Classify Image'}</button>
+              <button className="text-button" type="button" onClick={resetImageWorkflow} disabled={imageUploadLoading || imageClassificationLoading}>Clear image workflow</button>
               {imageClassificationError && <span className="inventory-feedback inventory-feedback-error" role="alert">{imageClassificationError}</span>}
               {imageClassificationResult && <div className="inventory-feedback inventory-feedback-success" role="status" style={{ overflowWrap: 'anywhere' }}>
                 <div>Predicted class: {imageClassificationResult.predictedClass}</div>
@@ -1900,7 +3636,13 @@ function App() {
           </div>
         </section>
         <nav className="module-nav" aria-label="Command center sections">{navigationItems.map((item) => <button key={item.id} type="button" className={activeModule === item.id ? 'active' : ''} aria-current={activeModule === item.id ? 'location' : undefined} onClick={() => navigateTo(item.id)}><Icon>{item.icon}</Icon><span>{item.label}</span></button>)}</nav>
-        <section id="dashboard" className="page-section dashboard-section"><section className="metrics-grid" aria-label="Operational summary"><MetricCard label="Active Missions" value="12" detail="3 critical priority" icon="⌁" tone="red" /><MetricCard label="Rescue Teams" value="08" detail="of 14 total teams" icon="♙" tone="teal" /><MetricCard label="Available Vehicles" value="23" detail="4 currently deployed" icon="▣" tone="blue" /><MetricCard label="Emergency Resources" value="94%" detail="Readiness level" icon="◈" tone="amber" /></section>
+        <RecentActivitySummary events={auditEvents} loading={auditLoading} error={auditError} onViewAll={() => navigateTo('audit')} />
+        <section className="panel overview-map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Response Locations" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} missions={missions} teams={teams} shelters={shelters} /></div><p className="recommendation-copy">Only records with valid coordinates are shown.</p></section>
+        <section id="audit" className="page-section audit-workspace">
+          <div className="module-header"><div><span className="eyebrow">OPERATIONAL RECORD</span><h1>Audit History</h1><p>Review recorded mission and resource events.</p></div></div>
+          <AuditHistoryPanel missions={missions} events={auditEvents} total={auditTotal} offset={auditOffset} limit={10} loading={auditLoading} error={auditError} missionId={auditMissionId} onMissionChange={(missionId) => { setAuditMissionId(missionId); fetchAuditEvents(missionId, 0) }} onPageChange={(offset) => fetchAuditEvents(auditMissionId, offset)} onRefresh={() => fetchAuditEvents()} />
+        </section>
+        <section id="dashboard" className="page-section dashboard-section"><section className="metrics-grid" aria-label="Operational summary"><MetricCard label="Active Missions" value={missionRankingLoading ? '—' : missionRankingError || missionsError ? 'Unavailable' : String(missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status)).length)} detail="From current mission records" icon="⌁" tone="red" /><MetricCard label="Available Teams" value={!teamSearchPerformed ? '—' : teamsLoading ? '—' : teamsError ? 'Unavailable' : String(teams.filter((team) => team.availability === 'AVAILABLE').length)} detail="Search an operator-verified location" icon="♙" tone="teal" /><MetricCard label="Available Vehicles" value={vehiclesLoading ? '—' : vehiclesError ? 'Unavailable' : String(vehicles.filter((vehicle) => vehicle.status === 'AVAILABLE').length)} detail="From current vehicle records" icon="▣" tone="blue" /><MetricCard label="Available Resources" value={resourcesLoading ? '—' : resourcesError ? 'Unavailable' : String(resources.reduce((total, resource) => total + (Number(resource.available_quantity) || 0), 0))} detail="Units across indexed inventory" icon="◈" tone="amber" /></section>
         <div className="command-grid"><MissionStatusPanel ranking={missionRanking} loading={missionRankingLoading} error={missionRankingError} updatingId={missionUpdatingId} operationInProgress={Boolean(missionAllocationLoading || releasingAllocationId || cancellingAllocationId)} feedback={missionStatusFeedback} onRefresh={() => Promise.all([fetchMissions(), fetchMissionRanking()])} onStatusChange={updateMissionStatus} /><section className="panel map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Emergency Response Map" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} /></div><div className="map-footer"><span><i className="legend-dot critical" /> Active incidents</span><span><i className="legend-dot hospital" /> Hospitals</span><span><i className="legend-dot team" /> Rescue teams</span><span><i className="legend-dot vehicle" /> Emergency vehicles</span></div></section></div>
         <MissionOperationsWorkflow missions={missions} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission} onNavigate={navigateTo} />
         <AuditHistoryPanel missions={missions} events={auditEvents} total={auditTotal} offset={auditOffset} limit={10} loading={auditLoading} error={auditError} missionId={auditMissionId} onMissionChange={(missionId) => { setAuditMissionId(missionId); fetchAuditEvents(missionId, 0) }} onPageChange={(offset) => fetchAuditEvents(auditMissionId, offset)} onRefresh={() => fetchAuditEvents()} />
@@ -1910,7 +3652,7 @@ function App() {
         <section id="hospital" className="page-section"><ModuleHeader moduleId="hospital" /><NearestHospital latitude={nearestHospitalLatitude} longitude={nearestHospitalLongitude} onLatitudeChange={setNearestHospitalLatitude} onLongitudeChange={setNearestHospitalLongitude} onFind={findNearestHospital} loading={nearestHospitalLoading} error={nearestHospitalError} result={nearestHospitalResult} /></section>
         <section id="resources" className="page-section"><ModuleHeader moduleId="resources" /><RecommendedResources missions={missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status))} missionId={recommendationMissionId} quantity={recommendationQuantity} latitude={recommendationLatitude} longitude={recommendationLongitude} resourceType={recommendationType} onMissionChange={selectWorkflowMission} onQuantityChange={(value) => { setRecommendationQuantity(value); setRecommendationError(''); setRecommendedResources([]); setRecommendationContext(null) }} onLatitudeChange={setRecommendationLatitude} onLongitudeChange={setRecommendationLongitude} onResourceTypeChange={setRecommendationType} onRecommend={recommendResources} loading={recommendationLoading} operationInProgress={Boolean(readinessLoading || missionAllocationLoading || missionUpdatingId)} error={recommendationError} resources={recommendedResources} recommendationContext={recommendationContext} /><MissionResourceReadiness missions={missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status))} missionId={readinessMissionId} requirements={readinessRequirements} assessment={readinessAssessment} loading={readinessLoading} operationInProgress={Boolean(recommendationLoading || missionAllocationLoading || missionUpdatingId)} error={readinessError} onMissionChange={selectWorkflowMission} onRequirementChange={(type, field, value) => { setReadinessRequirements((current) => ({ ...current, [type]: { ...current[type], [field]: value } })); setReadinessAssessment(null); setReadinessError('') }} onAssess={assessMissionReadiness} /></section>
         <section id="route" className="page-section"><ModuleHeader moduleId="route" /><RescueRoutePlanning {...routePlanningForm} onChange={(field, value) => setRoutePlanningForm((currentForm) => ({ ...currentForm, [field]: value }))} onPlan={planRescueRoute} loading={routePlanningLoading} error={routePlanningError} result={routePlanningResult} /></section>
-        <section id="teams" className="page-section"><ModuleHeader moduleId="teams" /><AvailableRescueTeams teams={teams} loading={teamsLoading} error={teamsError} onRefresh={fetchAvailableTeams} /></section>
+        <section id="teams" className="page-section"><ModuleHeader moduleId="teams" /><AvailableRescueTeams teams={teams} loading={teamsLoading} error={teamsError} onRefresh={fetchAvailableTeams} latitude={teamSearchLatitude} longitude={teamSearchLongitude} searched={teamSearchPerformed} onLatitudeChange={setTeamSearchLatitude} onLongitudeChange={setTeamSearchLongitude} /></section>
         <section id="deployment" className="page-section">
           <ModuleHeader moduleId="deployment" />
           <div className="mission-workspace">
@@ -1925,11 +3667,15 @@ function App() {
                 setDeploymentError('')
                 setDeploymentSuccess('')
                 setDetectionConfirmed(false)
+                setAiHandoffConfirmed(false)
               }}
               form={deploymentForm}
               onFormChange={(field, value) => {
                 setDeploymentForm((currentForm) => ({ ...currentForm, [field]: value }))
                 setDetectionConfirmed(false)
+                if (['disasterId', 'destinationLatitude', 'destinationLongitude'].includes(field)) {
+                  setAiHandoffConfirmed(false)
+                }
               }}
               onDeploy={deployTeam}
               loading={deployLoading}
@@ -1954,11 +3700,161 @@ function App() {
                 setDetectionConfirmed(false)
               }}
               onDetectionConfirmationChange={setDetectionConfirmed}
+              aiHandoffNotice={aiHandoffNotice}
+              aiHandoffConfirmed={aiHandoffConfirmed}
+              onAiHandoffConfirmationChange={setAiHandoffConfirmed}
             />
             <MissionOperationsDetails mission={deploymentResult || missions.find((mission) => mission.mission_id === selectedAllocationMissionId)} selectedTeam={teams.find((team) => team.team_id === (deploymentResult?.team_id || missions.find((mission) => mission.mission_id === selectedAllocationMissionId)?.team_id))} hospitals={hospitals} vehicles={vehicles} routeResult={routePlanningResult || routeResult} allocations={missionAllocations} missionAllocationsLoading={missionAllocationsLoading} missionAllocationsError={missionAllocationsError} onStatusChange={updateMissionStatus} missionUpdatingId={missionUpdatingId} statusFeedback={missionStatusFeedback} onRelease={releaseResourceAllocation} onCancel={cancelResourceAllocation} releasingId={releasingAllocationId} cancellingId={cancellingAllocationId} />
           </div>
         </section>
-        <section id="vehicles" className="page-section"><ModuleHeader moduleId="vehicles" /><EmergencyVehicleTracking vehicles={vehicles} loading={vehiclesLoading} error={vehiclesError} selectedVehicleId={selectedVehicleId} onVehicleChange={selectVehicle} latitude={vehicleLatitude} longitude={vehicleLongitude} onLatitudeChange={setVehicleLatitude} onLongitudeChange={setVehicleLongitude} status={vehicleStatus} onStatusChange={setVehicleStatus} onRefresh={fetchVehicles} onUpdateLocation={() => updateVehicle('location')} onUpdateStatus={() => updateVehicle('status')} updateLoading={vehicleUpdateLoading} success={vehicleUpdateSuccess} updateError={vehicleUpdateError} /></section>
+        <section id="tactical-copilot" className="page-section">
+          <div className="module-header"><div><span className="eyebrow">AI DISASTER ANALYSIS</span><h1>AI Disaster Analysis</h1><p>Review image classifications and advisory AI outputs before taking action.</p></div><span className="module-status">OPERATOR REVIEW REQUIRED</span></div>
+          <ObjectDetectionPanel
+            assetId={imageUploadResult?.assetId || ''}
+            latitude={objectDetectionLatitude}
+            longitude={objectDetectionLongitude}
+            location={objectDetectionLocation}
+            onLatitudeChange={(value) => { setObjectDetectionLatitude(value); setObjectDetectionResult(null); setObjectDetectionError('') }}
+            onLongitudeChange={(value) => { setObjectDetectionLongitude(value); setObjectDetectionResult(null); setObjectDetectionError('') }}
+            onLocationChange={(value) => { setObjectDetectionLocation(value); setObjectDetectionResult(null); setObjectDetectionError('') }}
+            onDetect={runObjectDetection}
+            loading={objectDetectionLoading}
+            error={objectDetectionError}
+            modelUnavailable={objectDetectionModelUnavailable}
+          />
+          <SegmentationPanel
+            assetId={imageUploadResult?.assetId || ''}
+            imageName={selectedImage?.name || ''}
+            imagePreviewUrl={imagePreviewUrl}
+            loading={segmentationLoading}
+            error={segmentationError}
+            result={segmentationResult?.assetId === imageUploadResult?.assetId ? segmentationResult : null}
+            maskVisibility={segmentationMaskVisibility}
+            onRun={runSegmentation}
+            onToggleMask={toggleSegmentationMask}
+          />
+          <section className="panel video-tracking-panel" aria-labelledby="video-tracking-title">
+            <div className="panel-header">
+              <div><span className="eyebrow">VIDEO ANALYSIS</span><h2 id="video-tracking-title">Video Tracking</h2></div>
+            </div>
+            <p className="video-tracking-disclaimer" role="note">Experimental generic object tracking. Detected labels are model predictions, not verified disaster classifications. Operator review is required.</p>
+            <div className="video-tracking-controls">
+              <label htmlFor="video-tracking-file">Video file
+                <input
+                  ref={videoInputRef}
+                  id="video-tracking-file"
+                  type="file"
+                  accept=".mp4,.mov,.avi,video/mp4,video/quicktime,video/x-msvideo"
+                  onChange={handleVideoSelection}
+                  disabled={videoUploadLoading || videoTrackingLoading}
+                />
+              </label>
+              <label htmlFor="video-tracking-max-frames">Maximum frames
+                <input
+                  id="video-tracking-max-frames"
+                  type="number"
+                  min="1"
+                  max="3000"
+                  step="1"
+                  value={videoMaxFrames}
+                  onChange={(event) => setVideoMaxFrames(event.target.value)}
+                  disabled={videoUploadLoading || videoTrackingLoading}
+                />
+              </label>
+              <div className="video-tracking-actions">
+                <button
+                  className="inventory-allocation-button"
+                  type="button"
+                  onClick={uploadSelectedVideo}
+                  disabled={!selectedVideo || videoUploadLoading || videoTrackingLoading}
+                >
+                  {videoUploadLoading ? 'Uploading video...' : 'Upload Video'}
+                </button>
+                <button
+                  className="inventory-allocation-button"
+                  type="button"
+                  onClick={runVideoTracking}
+                  disabled={!videoAssetId || videoUploadLoading || videoTrackingLoading}
+                >
+                  {videoTrackingLoading ? 'Running tracking...' : 'Run Tracking'}
+                </button>
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={clearVideoWorkflow}
+                  disabled={videoUploadLoading || videoTrackingLoading}
+                >
+                  Clear Video
+                </button>
+              </div>
+            </div>
+            {selectedVideo && <p className="muted">Selected: {selectedVideo.name}</p>}
+            {videoUploadLoading && <p className="muted" role="status">Uploading selected video...</p>}
+            {videoTrackingLoading && <p className="muted" role="status">Running object detection and tracking...</p>}
+            {videoError && <p className="inventory-feedback inventory-feedback-error" role="alert">{videoError}</p>}
+            {videoAssetId && <p className="inventory-feedback inventory-feedback-success" role="status">Video uploaded successfully. Asset ID: <strong>{videoAssetId}</strong></p>}
+            {videoTrackingResult && <>
+              <div className="video-tracking-summary">
+                <div><small>FRAMES PROCESSED</small><strong>{videoTrackingResult.frames_processed}</strong></div>
+                <div><small>FRAMES WITH DETECTIONS</small><strong>{videoTrackingResult.frames_with_detections}</strong></div>
+                <div><small>UNIQUE TRACKS</small><strong>{videoTrackingResult.unique_tracks}</strong></div>
+              </div>
+              {videoTrackingResult.detections.length === 0
+                ? <p className="muted" role="status">Tracking completed; no detections were returned.</p>
+                : <div className="video-tracking-table-wrap">
+                  <table className="video-tracking-table" aria-label="Video tracking detections">
+                    <thead>
+                      <tr><th scope="col">Class</th><th scope="col">Confidence</th><th scope="col">Frame</th><th scope="col">Track ID</th><th scope="col">Bounding box</th></tr>
+                    </thead>
+                    <tbody>
+                      {videoTrackingResult.detections.map((detection, index) => {
+                        const className = typeof detection?.class === 'string'
+                          ? detection.class
+                          : typeof detection?.class_name === 'string' ? detection.class_name : 'Unknown'
+                        const boundingBox = detection?.bbox
+                        const boundingBoxText = boundingBox && typeof boundingBox === 'object' && !Array.isArray(boundingBox)
+                          ? ['x1', 'y1', 'x2', 'y2'].map((coordinate) => `${coordinate}: ${Number.isFinite(boundingBox[coordinate]) ? boundingBox[coordinate] : '—'}`).join(', ')
+                          : '—'
+                        return <tr key={`${detection?.frame_index ?? 'frame'}-${detection?.track_id ?? 'unassigned'}-${index}`}>
+                          <td>{className}</td>
+                          <td>{Number.isFinite(detection?.confidence) ? detection.confidence.toFixed(4) : '—'}</td>
+                          <td>{detection?.frame_index ?? '—'}</td>
+                          <td>{detection?.track_id ?? 'Unassigned'}</td>
+                          <td>{boundingBoxText}</td>
+                        </tr>
+                      })}
+                    </tbody>
+                  </table>
+                </div>}
+            </>}
+          </section>
+          <section className="panel detection-results-panel" aria-labelledby="detection-results-title">
+            <div className="panel-header"><div><span className="eyebrow">OBJECT DETECTION RESPONSE</span><h2 id="detection-results-title">Detection Results</h2></div></div>
+            {objectDetectionResult
+              ? <DetectionIncidentDetails
+                incident={objectDetectionResult}
+                coordinatesSupplied={objectDetectionCoordinatesSupplied}
+                disasterId={handoffDisasterId}
+                onDisasterIdChange={setHandoffDisasterId}
+                onPrepareMission={prepareDetectionMissionHandoff}
+              />
+              : <p className="muted">Run object detection on the uploaded asset to display an incident response. Image classification results are shown separately above.</p>}
+          </section>
+          <DetectionHistoryPanel incidents={detectionHistory} loading={detectionHistoryLoading} error={detectionHistoryError} onRefresh={fetchDetectionHistory} />
+          <DetectionHeatmapPanel features={detectionHeatmapFeatures} loading={detectionHeatmapLoading} error={detectionHeatmapError} onRefresh={fetchDetectionHeatmap} />
+          <TacticalCopilot
+            onApproveRecommendation={handleAiRecommendation}
+            approvalDisabled={deployLoading}
+          />
+          <DisasterRiskAssessment form={riskForm} onChange={(field, value) => { setRiskForm((current) => ({ ...current, [field]: value })); setRiskResult(null); setRiskError('') }} onCalculate={calculateRiskPriority} loading={riskLoading} error={riskError} result={riskResult} />
+          <section className="panel flood-prediction-notice" aria-labelledby="flood-prediction-title">
+            <div className="panel-header"><div><span className="eyebrow">BACKEND INTEGRATION</span><h2 id="flood-prediction-title">Flood Prediction</h2></div><span className="recommendation-status">Frontend pending</span></div>
+            <p>The flood prediction backend and model integration exist, but this dashboard does not yet have a validated prediction request workflow. No prediction is being generated here.</p>
+          </section>
+        </section>
+        <WeatherIntelligenceWorkspace />
+        <HistoricalAnalyticsWorkspace active={activeModule === 'historical-analytics'} />
+        <section id="vehicles" className="page-section"><ModuleHeader moduleId="vehicles" /><NearestVehicleSearch latitude={nearestVehicleLatitude} longitude={nearestVehicleLongitude} onLatitudeChange={setNearestVehicleLatitude} onLongitudeChange={setNearestVehicleLongitude} onFind={findNearestVehicle} loading={nearestVehicleLoading} error={nearestVehicleError} result={nearestVehicleResult} /><EmergencyVehicleTracking vehicles={vehicles} loading={vehiclesLoading} error={vehiclesError} selectedVehicleId={selectedVehicleId} onVehicleChange={selectVehicle} latitude={vehicleLatitude} longitude={vehicleLongitude} onLatitudeChange={setVehicleLatitude} onLongitudeChange={setVehicleLongitude} status={vehicleStatus} onStatusChange={setVehicleStatus} onRefresh={fetchVehicles} onUpdateLocation={() => updateVehicle('location')} onUpdateStatus={() => updateVehicle('status')} updateLoading={vehicleUpdateLoading} success={vehicleUpdateSuccess} updateError={vehicleUpdateError} /></section>
         <section id="shelters" className="page-section"><ModuleHeader moduleId="shelters" /><EmergencyShelterManagement shelters={shelters} loading={sheltersLoading} error={sheltersError} selectedShelterId={selectedShelterId} onShelterChange={selectShelter} capacity={shelterCapacity} onCapacityChange={setShelterCapacity} nearestLatitude={shelterNearestLatitude} nearestLongitude={shelterNearestLongitude} onNearestLatitudeChange={setShelterNearestLatitude} onNearestLongitudeChange={setShelterNearestLongitude} nearestShelter={nearestShelter} nearestLoading={nearestShelterLoading} nearestError={nearestShelterError} onFindNearest={findNearestShelter} onRefresh={fetchShelters} onUpdateCapacity={updateShelterCapacity} updateLoading={shelterUpdateLoading} success={shelterUpdateSuccess} updateError={shelterUpdateError} /></section>
         <section id="allocation" className="page-section"><ModuleHeader moduleId="allocation" /><ResourceAllocationWorkspace resources={resources} missions={missions} selectedResourceId={selectedResourceId} allocationQuantity={allocationQuantity} onResourceChange={(resourceId) => { setSelectedResourceId(resourceId); setInventoryAllocationError(''); setMissionAllocationError('') }} onQuantityChange={setAllocationQuantity} onAllocateInventory={allocateResourceInventory} onAllocateMission={allocateResourceToMission} inventoryAllocationDisabled={inventoryAllocationDisabled} missionAllocationDisabled={missionAllocationDisabled} inventoryLoading={inventoryAllocationLoading} missionLoading={missionAllocationLoading} inventoryError={inventoryAllocationError} missionError={missionAllocationError} inventoryResult={inventoryAllocationResult} missionResult={missionAllocationResult} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission}><ResourceAllocationDashboard missions={missions} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission} allocations={missionAllocations} loading={missionAllocationsLoading} error={missionAllocationsError} onRefresh={() => fetchMissionAllocations(selectedAllocationMissionId)} onRelease={releaseResourceAllocation} onCancel={cancelResourceAllocation} releasingId={releasingAllocationId} cancellingId={cancellingAllocationId} releaseError={allocationReleaseError} cancellationError={allocationCancellationError} /></ResourceAllocationWorkspace></section>
       </div><footer><span>GEOGUARDIAN AI <b>•</b> RESCUE MANAGEMENT MODULE</span><span>Local time: {currentClock} <i className="pulse-dot" /></span></footer>

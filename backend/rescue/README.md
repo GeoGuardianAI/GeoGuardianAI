@@ -16,11 +16,84 @@ records are loaded as-is and are not replaced by startup seed data. Mission and
 allocation IDs are chosen from persisted records while holding a SQLite write
 transaction, so concurrent writers and restarts do not reuse a numeric ID.
 
+## Member 1 YOLO detection configuration
+
+The detection endpoint uses Ultralytics YOLO lazily. Its default weights file is
+the local repository path `models/yolo/yolo11n.pt`; the application never
+downloads weights while handling a request. Place a compatible local weights
+file there, or set `GEOGUARDIAN_YOLO_WEIGHTS` to an absolute path or a path
+relative to the repository root. For example, in PowerShell:
+
+```powershell
+$env:GEOGUARDIAN_YOLO_WEIGHTS = "models\yolo\yolo11n.pt"
+$env:GEOGUARDIAN_YOLO_DEVICE = "cpu"
+```
+
+`GEOGUARDIAN_YOLO_DEVICE` accepts `cpu`, `cuda`, or a CUDA device such as
+`cuda:0`. When unset, the service chooses `cuda:0` if CUDA is available and
+otherwise uses CPU. An explicitly requested but unavailable CUDA device is an
+error. Install the backend requirements in the intended environment; PyTorch
+and torchvision must also be installed in versions compatible with that
+environment's Python and hardware.
+
+The optional `yolo11n.pt` COCO-pretrained model is a generic object detector,
+not a validated disaster detector. Its labels do not establish disaster
+presence, damage extent, affected area, or operational safety. Disaster-specific
+interpretation requires an appropriately trained and validated model. The
+current required incident area field remains `0.0` where no area measurement is
+available; it must not be interpreted as a measured zero-area event.
+
+## Member 1 SAM2 segmentation service
+
+The Windows backend sends uploaded raster images to the standalone SAM 2.1
+service running in Ubuntu WSL. Set `GEOGUARDIAN_SAM2_URL` to the service's
+`/segment` endpoint; it defaults to `http://127.0.0.1:8765/segment`. In
+PowerShell:
+
+```powershell
+$env:GEOGUARDIAN_SAM2_URL = "http://127.0.0.1:8765/segment"
+```
+
+In WSL, from the SAM2 checkout containing `geoguardian_sam_api.py`, activate
+the SAM2 environment and start the service:
+
+```bash
+cd ~/sam2
+source ~/sam2-env/bin/activate
+uvicorn geoguardian_sam_api:app --host 0.0.0.0 --port 8765
+```
+
+Check `http://127.0.0.1:8765/health` before sending backend requests. The client
+uses bounded HTTPX timeouts: 5 seconds to connect, 180 seconds to read the GPU
+inference response, 30 seconds to write, and 5 seconds to acquire a connection.
+SAM2 returns generic visual segmentation masks only. The masks do not classify
+disasters or establish damage, severity, or affected area.
+
+## Member 4 Weather Intelligence forecast
+
+`GET /weather?latitude=<decimal-degrees>&longitude=<decimal-degrees>` returns
+validated current model conditions and hourly and daily forecasts from
+Open-Meteo's `https://api.open-meteo.com/v1/forecast` endpoint. Coordinates
+must be within latitude -90 to 90 and longitude -180 to 180. Times are
+requested and returned in UTC. The default horizon is 7 days and may be set
+from 1 to 16 with `GEOGUARDIAN_WEATHER_FORECAST_DAYS`. The in-memory cache TTL
+defaults to 300 seconds; set `GEOGUARDIAN_WEATHER_CACHE_TTL_SECONDS` to a
+nonnegative number, or `0` to disable caching. Cache age and the original
+provider retrieval timestamp are included in each response.
+
+The API identifies Open-Meteo's forecast product, requested and resolved
+coordinates, and provider-returned units. It leaves `forecast_issued_at` null
+unless a trustworthy model-run time is available. The response is model
+forecast data, not a local instrument observation or an official weather
+warning. Open-Meteo data requires CC BY 4.0 attribution when displayed; include
+a link to [Open-Meteo](https://open-meteo.com/) and its
+[data license](https://open-meteo.com/en/licence), and disclose modifications.
+The public API is subject to its current usage and non-commercial terms; verify
+those terms before production or commercial use.
+
 ## Detection-to-mission adapter
 
-The repository currently contains no Member 1 detection package, detection
-model, or detection API. The rescue integration therefore exposes a documented
-adapter rather than claiming to consume an upstream contract. `POST
+The Member 1 detection API is separate from the rescue mission adapter. `POST
 /mission/from-detection` accepts a `detection` object with `detection_id`,
 `disaster_id`, `disaster_type`, `latitude`, and `longitude`. Optional
 `severity` (1-5), `affected_population` (non-negative whole number), and

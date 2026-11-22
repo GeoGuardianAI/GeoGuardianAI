@@ -776,6 +776,7 @@ def test_resource_response_has_correct_structure() -> None:
 
     assert response.status_code == 200
     assert set(response.json()[0]) == {
+        "data_source",
         "resource_id",
         "name",
         "resource_type",
@@ -784,6 +785,9 @@ def test_resource_response_has_correct_structure() -> None:
         "latitude",
         "longitude",
     }
+    assert all(
+        item["data_source"] == "DEMO_SEED" for item in response.json()
+    )
 
 
 def test_resource_endpoints_return_correct_http_status_codes() -> None:

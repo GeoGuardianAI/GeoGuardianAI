@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +30,10 @@ class VehicleStatus(str, Enum):
 class EmergencyVehicle(BaseModel):
     """Represents an emergency vehicle with location and mission status."""
 
+    data_source: Literal["DEMO_SEED"] = Field(
+        default="DEMO_SEED",
+        description="Deterministic demonstration seed; not verified operational data.",
+    )
     vehicle_id: str = Field(
         ...,
         min_length=1,
@@ -40,7 +45,8 @@ class EmergencyVehicle(BaseModel):
         description="Human-readable emergency vehicle name",
     )
     registration_number: str = Field(
-        ..., description="Official vehicle registration number"
+        ...,
+        description="Demo registration-like identifier; not proof of official registration.",
     )
     vehicle_type: VehicleType = Field(
         ..., description="Operational category for the vehicle"
@@ -59,7 +65,10 @@ class EmergencyVehicle(BaseModel):
         description="Longitude in decimal degrees (-180 to 180)",
     )
 
-    status: VehicleStatus = Field(..., description="Current operational status")
+    status: VehicleStatus = Field(
+        ...,
+        description="Seeded demo status; not verified real-world vehicle status.",
+    )
     capacity: int = Field(..., ge=0, description="Vehicle capacity (>= 0)")
     assigned_mission_id: str | None = Field(
         default=None,

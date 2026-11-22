@@ -14,6 +14,7 @@ def test_available_vehicle_returns_vehicle_data() -> None:
     assert response.status_code == 200
     assert response.json()["vehicle_id"] == "ambulance-blr-01"
     assert response.json()["status"] == "AVAILABLE"
+    assert response.json()["data_source"] == "DEMO_SEED"
 
 
 def test_nearest_vehicle_returns_vehicle_data() -> None:
@@ -23,6 +24,7 @@ def test_nearest_vehicle_returns_vehicle_data() -> None:
 
     assert response.status_code == 200
     assert response.json()["vehicle_id"] == "ambulance-blr-01"
+    assert response.json()["data_source"] == "DEMO_SEED"
 
 
 def test_vehicle_type_filtering_returns_requested_type() -> None:
@@ -66,6 +68,7 @@ def test_available_vehicle_has_correct_response_structure() -> None:
 
     assert response.status_code == 200
     assert set(response.json()) == {
+        "data_source",
         "vehicle_id",
         "registration_number",
         "vehicle_type",
@@ -75,6 +78,14 @@ def test_available_vehicle_has_correct_response_structure() -> None:
         "capacity",
         "assigned_mission_id",
     }
+
+
+def test_vehicle_registry_response_identifies_demo_seed_data() -> None:
+    response = client.get("/vehicles")
+
+    assert response.status_code == 200
+    assert response.json()
+    assert all(vehicle["data_source"] == "DEMO_SEED" for vehicle in response.json())
 
 
 def test_nearest_vehicle_returns_correct_http_status_code() -> None:

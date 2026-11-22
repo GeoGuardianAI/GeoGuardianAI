@@ -1,0 +1,155 @@
+.tactical-copilot {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.tactical-copilot .panel-header {
+  margin-bottom: 0;
+}
+
+.tactical-copilot-badge {
+  border: 1px solid rgba(255, 184, 77, .35);
+  color: var(--amber);
+  padding: 6px 8px;
+  font: 9px 'DM Mono', monospace;
+}
+
+.tactical-copilot-disclaimer,
+.tactical-copilot-footer {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.tactical-copilot-form {
+  display: grid;
+  gap: 12px;
+}
+
+.tactical-copilot-form label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font: 10px 'DM Mono', monospace;
+}
+
+.tactical-copilot-form textarea {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  background: rgba(3, 7, 17, .7);
+  color: var(--text);
+  padding: 11px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tactical-copilot-form textarea:focus-visible {
+  outline: 1px solid var(--cyan);
+  border-color: var(--cyan);
+}
+
+.tactical-copilot-form button,
+.tactical-copilot-approval button {
+  justify-self: start;
+}
+
+.tactical-copilot-response {
+  border-left: 2px solid var(--cyan);
+  background: rgba(56, 244, 255, .045);
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+
+.tactical-copilot-response strong {
+  color: var(--cyan);
+  font: 10px 'DM Mono', monospace;
+}
+
+.tactical-copilot-response p {
+  margin: 9px 0 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.tactical-copilot-approval {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid rgba(255, 184, 77, .3);
+}
+
+.tactical-copilot-approval strong {
+  display: block;
+  margin-top: 5px;
+  color: var(--amber);
+  font: 600 18px 'Barlow Condensed', sans-serif;
+}
+
+@media (max-width: 600px) {
+  .tactical-copilot-approval {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.tactical-copilot .tactical-copilot-badge {
+  border-color: #e7dcbf;
+  border-radius: 5px;
+  background: #fbf7eb;
+  color: #80621e;
+}
+
+.tactical-copilot-disclaimer,
+.tactical-copilot-footer {
+  color: #627482;
+}
+
+.tactical-copilot-form label {
+  color: #526674;
+  font: 12px 'Segoe UI', sans-serif;
+}
+
+.tactical-copilot-form textarea {
+  border-color: #cfdde4;
+  border-radius: 6px;
+  background: #fff;
+  color: #183247;
+}
+
+.tactical-copilot-form textarea:focus-visible {
+  outline-color: #56a8a2;
+  border-color: #56a8a2;
+}
+
+.tactical-copilot-response {
+  border-left-color: #20847f;
+  border-radius: 0 7px 7px 0;
+  background: #eef7f5;
+}
+
+.tactical-copilot-response strong {
+  color: #176e69;
+}
+
+.tactical-copilot-response p {
+  color: #183247;
+}
+
+.tactical-copilot-approval {
+  border-color: #eadfca;
+  border-radius: 7px;
+  background: #fffaf0;
+}
+
+.tactical-copilot-approval strong {
+  color: #80621e;
+}

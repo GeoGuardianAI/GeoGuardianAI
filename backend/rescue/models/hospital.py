@@ -8,6 +8,8 @@ an after-model validator to enforce cross-field invariants.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -17,6 +19,10 @@ class Hospital(BaseModel):
     Focused solely on hospital data used by resource-management logic.
     """
 
+    data_source: Literal["DEMO_SEED"] = Field(
+        default="DEMO_SEED",
+        description="Deterministic demonstration seed; not verified operational data.",
+    )
     hospital_id: str = Field(..., description="Unique hospital identifier")
     name: str = Field(..., description="Human-readable hospital name")
 
@@ -27,16 +33,27 @@ class Hospital(BaseModel):
         ..., ge=-180.0, le=180.0, description="Longitude in decimal degrees (-180 to 180)"
     )
 
-    bed_capacity: int = Field(..., ge=0, description="Total number of beds (>= 0)")
+    bed_capacity: int = Field(
+        ..., ge=0, description="Bed capacity listed in the demo record; not verified."
+    )
     available_beds: int = Field(
-        ..., ge=0, description="Currently available non-ICU beds (>= 0)"
+        ...,
+        ge=0,
+        description="Beds marked available in the demo; not real-world availability.",
     )
 
-    icu_capacity: int = Field(..., ge=0, description="Total number of ICU beds (>= 0)")
-    available_icu: int = Field(..., ge=0, description="Currently available ICU beds (>= 0)")
+    icu_capacity: int = Field(
+        ..., ge=0, description="ICU capacity listed in the demo record; not verified."
+    )
+    available_icu: int = Field(
+        ...,
+        ge=0,
+        description="ICU beds marked available in the demo; not real-world availability.",
+    )
 
     emergency_available: bool = Field(
-        ..., description="Whether the emergency department is accepting patients"
+        ...,
+        description="Seeded demo status; not verified real-world emergency availability.",
     )
 
     @model_validator(mode="after")

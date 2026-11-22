@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 class Coordinates(BaseModel):
     lat: float = Field(ge=-90, le=90)
@@ -10,14 +10,23 @@ class BoundingBox(BaseModel):
     x1: float; y1: float; x2: float; y2: float
 
 class DetectedObject(BaseModel):
-    class_name: str = Field(serialization_alias="class")
+    class_name: str = Field(
+        validation_alias=AliasChoices("class", "class_name"),
+        serialization_alias="class",
+    )
     confidence: float = Field(ge=0, le=1)
     bbox: BoundingBox | None = None
     track_id: int | None = None
 
 class Incident(BaseModel):
     incident_id: str
-    disaster: Literal["Flood", "Fire", "Infrastructure damage", "No significant disaster"]
+    disaster: Literal[
+        "Flood",
+        "Fire",
+        "Infrastructure damage",
+        "No significant disaster",
+        "Unclassified objects detected",
+    ]
     location: str | None = None
     confidence: float = Field(ge=0, le=1)
     affected_area_sqkm: float = Field(ge=0)

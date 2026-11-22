@@ -26,6 +26,7 @@ def test_hospitals_returns_expected_hospital_fields() -> None:
 
     assert response.status_code == 200
     expected_fields = {
+        "data_source",
         "hospital_id",
         "name",
         "latitude",
@@ -37,6 +38,10 @@ def test_hospitals_returns_expected_hospital_fields() -> None:
         "emergency_available",
     }
     assert all(set(hospital) == expected_fields for hospital in response.json())
+    assert all(
+        hospital["data_source"] == "DEMO_SEED"
+        for hospital in response.json()
+    )
 
 
 def test_health_endpoint_returns_ok() -> None:
@@ -54,6 +59,7 @@ def test_nearest_hospital_returns_hospital_data() -> None:
 
     data = response.json()
     assert data["hospital_id"] == "blr-central-test"
+    assert data["data_source"] == "DEMO_SEED"
     assert data["name"] == "Bengaluru Central Care Hospital (Mock)"
     assert data["latitude"] == 12.9716
     assert data["longitude"] == 77.5946

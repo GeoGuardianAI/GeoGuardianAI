@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -27,6 +28,10 @@ class ResourceAllocationRequest(BaseModel):
 class EmergencyResource(BaseModel):
     """Represents an emergency resource and its available inventory quantity."""
 
+    data_source: Literal["DEMO_SEED"] = Field(
+        default="DEMO_SEED",
+        description="Deterministic demonstration seed; not verified operational data.",
+    )
     resource_id: str = Field(..., description="Unique emergency resource identifier")
     name: str = Field(..., description="Human-readable resource name")
     resource_type: ResourceType = Field(
@@ -34,10 +39,14 @@ class EmergencyResource(BaseModel):
     )
 
     total_quantity: int = Field(
-        ..., ge=0, description="Total quantity held in inventory (>= 0)"
+        ...,
+        ge=0,
+        description="Quantity listed in the seeded demo inventory; not verified stock.",
     )
     available_quantity: int = Field(
-        ..., ge=0, description="Quantity currently available for deployment (>= 0)"
+        ...,
+        ge=0,
+        description="Quantity marked available in the demo; not real-world availability.",
     )
 
     latitude: float = Field(

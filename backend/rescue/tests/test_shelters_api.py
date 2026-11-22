@@ -15,6 +15,7 @@ def test_nearest_shelter_returns_shelter_data() -> None:
 
     assert response.status_code == 200
     assert response.json() == {
+        "data_source": "DEMO_SEED",
         "shelter_id": "shelter-nyc-01",
         "name": "Lower Manhattan Community Shelter",
         "latitude": 40.7128,
@@ -32,6 +33,7 @@ def test_nearest_shelter_response_has_correct_structure() -> None:
 
     assert response.status_code == 200
     assert set(response.json()) == {
+        "data_source",
         "shelter_id",
         "name",
         "latitude",
@@ -40,6 +42,15 @@ def test_nearest_shelter_response_has_correct_structure() -> None:
         "occupied",
         "emergency_available",
     }
+
+
+def test_shelter_registry_responses_identify_demo_seed_data() -> None:
+    for path in ("/shelters", "/available-shelters"):
+        response = client.get(path)
+
+        assert response.status_code == 200
+        assert response.json()
+        assert all(item["data_source"] == "DEMO_SEED" for item in response.json())
 
 
 def test_invalid_latitude_returns_422() -> None:

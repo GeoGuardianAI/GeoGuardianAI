@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, Query
 
@@ -16,12 +18,17 @@ router = APIRouter()
 class LegacyEmergencyVehicle(BaseModel):
     """Response shape retained for the existing singular vehicle endpoints."""
 
+    data_source: Literal["DEMO_SEED"]
     vehicle_id: str
-    registration_number: str
+    registration_number: str = Field(
+        ..., description="Demo registration-like identifier; not proof of official registration."
+    )
     vehicle_type: VehicleType
     latitude: float
     longitude: float
-    status: str
+    status: str = Field(
+        ..., description="Seeded demo status; not verified real-world vehicle status."
+    )
     capacity: int
     assigned_mission_id: str | None = None
 
@@ -37,6 +44,7 @@ class VehicleStatusUpdate(BaseModel):
 
 def _legacy_vehicle(vehicle):
     return LegacyEmergencyVehicle(
+        data_source=vehicle.data_source,
         vehicle_id=vehicle.vehicle_id,
         registration_number=vehicle.registration_number,
         vehicle_type=vehicle.vehicle_type,

@@ -9,6 +9,7 @@ field constraints for geographic and team attributes.
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -35,6 +36,10 @@ class Availability(str, Enum):
 class RescueTeam(BaseModel):
     """Represents a rescue team with operational status and geographic context."""
 
+    data_source: Literal["DEMO_SEED"] = Field(
+        default="DEMO_SEED",
+        description="Deterministic demonstration seed; not verified operational data.",
+    )
     team_id: str = Field(..., description="Unique rescue team identifier")
     name: str = Field(..., description="Human-readable rescue team name")
     team_type: TeamType = Field(
@@ -60,7 +65,8 @@ class RescueTeam(BaseModel):
         description="List of technical or operational skills or specialties",
     )
     availability: Availability = Field(
-        ..., description="Current operational availability state"
+        ...,
+        description="Seeded demo status; not verified real-world team availability.",
     )
     current_mission_id: str | None = Field(
         default=None,

@@ -24,6 +24,7 @@ def test_returned_objects_contain_expected_rescue_team_fields() -> None:
     assert data
     first = data[0]
     assert set(first.keys()) >= {
+        "data_source",
         "team_id",
         "name",
         "team_type",
@@ -34,6 +35,7 @@ def test_returned_objects_contain_expected_rescue_team_fields() -> None:
         "availability",
         "current_mission_id",
     }
+    assert first["data_source"] == "DEMO_SEED"
     assert first["team_id"] == "rescue-ny-01"
     assert first["name"] == "Bengaluru Central Mountain Rescue"
     assert first["availability"] == "AVAILABLE"
