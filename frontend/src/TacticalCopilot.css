@@ -8,13 +8,6 @@
   margin-bottom: 0;
 }
 
-.tactical-copilot-badge {
-  border: 1px solid rgba(255, 184, 77, .35);
-  color: var(--amber);
-  padding: 6px 8px;
-  font: 9px 'DM Mono', monospace;
-}
-
 .tactical-copilot-disclaimer,
 .tactical-copilot-footer {
   margin: 0;
@@ -51,6 +44,138 @@
 .tactical-copilot-form textarea:focus-visible {
   outline: 1px solid var(--cyan);
   border-color: var(--cyan);
+}
+
+.tactical-copilot-form input[type="file"],
+.tactical-copilot-form select {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: #183247;
+  padding: 9px;
+  font: 12px 'Segoe UI', sans-serif;
+}
+
+.tactical-document-workspace,
+.tactical-document-list,
+.tactical-document-evidence {
+  display: grid;
+  gap: 9px;
+}
+
+.tactical-document-workspace {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 14px;
+  background: rgba(255, 255, 255, .72);
+}
+
+.tactical-document-workspace h3 {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.tactical-document-workspace > p {
+  margin: 0;
+}
+
+.tactical-document-list {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.tactical-document-list > strong,
+.tactical-document-evidence > strong {
+  color: #176e69;
+  font: 600 11px 'DM Mono', monospace;
+}
+
+.tactical-document-list > span,
+.tactical-document-evidence > span {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.tactical-document-status-group {
+  display: grid;
+  gap: 7px;
+  padding: 9px;
+  border: 1px solid #dce7eb;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.tactical-document-status-group > strong {
+  overflow-wrap: anywhere;
+  color: #183247;
+  font: 600 11px 'DM Mono', monospace;
+}
+
+.tactical-document-status-group ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.tactical-document-status-group li {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  color: #526674;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.tactical-document-status-group code {
+  overflow-wrap: anywhere;
+}
+
+.tactical-document-status {
+  width: fit-content;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font: 600 10px 'DM Mono', monospace;
+}
+
+.tactical-document-status-success {
+  background: #e7f5ef;
+  color: #176e55;
+}
+
+.tactical-document-status-error,
+.tactical-upload-status-error {
+  color: #a32929;
+}
+
+.tactical-upload-status-success {
+  color: #176e55;
+}
+
+.tactical-document-status-error {
+  background: #fff0ef;
+}
+
+.tactical-document-status-warning,
+.tactical-upload-status-warning {
+  color: #80621e;
+}
+
+.tactical-document-status-warning {
+  background: #fbf4df;
+}
+
+.tactical-document-status-neutral {
+  background: #edf2f5;
+  color: #526674;
+}
+
+.tactical-document-evidence {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(32, 132, 127, .2);
 }
 
 .tactical-copilot-form button,
@@ -101,13 +226,6 @@
   }
 }
 
-.tactical-copilot .tactical-copilot-badge {
-  border-color: #e7dcbf;
-  border-radius: 5px;
-  background: #fbf7eb;
-  color: #80621e;
-}
-
 .tactical-copilot-disclaimer,
 .tactical-copilot-footer {
   color: #627482;
@@ -152,4 +270,449 @@
 
 .tactical-copilot-approval strong {
   color: #80621e;
+}
+
+.tactical-chat-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.tactical-chat-toolbar label,
+.tactical-document-selector,
+.tactical-copilot-composer > label {
+  display: grid;
+  gap: 7px;
+  color: #526674;
+  font: 12px 'Segoe UI', sans-serif;
+}
+
+.tactical-chat-toolbar select {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid #cfdde4;
+  border-radius: 6px;
+  background: #fff;
+  color: #183247;
+  padding: 8px;
+  font: 12px 'Segoe UI', sans-serif;
+}
+
+.tactical-document-selector select {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid #cfdde4;
+  border-radius: 6px;
+  background: #fff;
+  color: #183247;
+  padding: 8px;
+  font: 12px 'Segoe UI', sans-serif;
+}
+
+.tactical-new-conversation {
+  min-height: 38px;
+}
+
+.tactical-scope-note {
+  margin: -5px 0 0;
+  color: #627482;
+  font-size: 11px;
+}
+
+.tactical-chat-history {
+  display: grid;
+  gap: 12px;
+  max-height: 520px;
+  min-height: 180px;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid #d9e3e8;
+  border-radius: 8px;
+  background: #f7fafb;
+  overscroll-behavior: contain;
+}
+
+.tactical-chat-message {
+  width: fit-content;
+  max-width: min(88%, 760px);
+  padding: 11px 13px;
+  border: 1px solid #d8e5e8;
+  border-radius: 9px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.tactical-chat-message > strong {
+  color: #176e69;
+  font: 600 11px 'DM Mono', monospace;
+}
+
+.tactical-chat-message > p {
+  margin: 7px 0 0;
+  color: #183247;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.assistant-markdown {
+  margin-top: 7px;
+  color: #183247;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.assistant-markdown > :first-child {
+  margin-top: 0;
+}
+
+.assistant-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.assistant-markdown h1,
+.assistant-markdown h2,
+.assistant-markdown h3,
+.assistant-markdown h4,
+.assistant-markdown h5,
+.assistant-markdown h6 {
+  margin: 1em 0 0.4em;
+  color: #17364b;
+  line-height: 1.3;
+}
+
+.assistant-markdown h1 {
+  font-size: 1.4em;
+}
+
+.assistant-markdown h2 {
+  font-size: 1.25em;
+}
+
+.assistant-markdown h3,
+.assistant-markdown h4,
+.assistant-markdown h5,
+.assistant-markdown h6 {
+  font-size: 1.1em;
+}
+
+.assistant-markdown p,
+.assistant-markdown ul,
+.assistant-markdown ol,
+.assistant-markdown blockquote {
+  margin: 0.65em 0;
+}
+
+.assistant-markdown ul,
+.assistant-markdown ol {
+  padding-left: 1.5em;
+}
+
+.assistant-markdown li + li {
+  margin-top: 0.25em;
+}
+
+.assistant-markdown a {
+  color: #087c78;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.assistant-markdown :not(pre) > code {
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  background: #edf2f4;
+  font: 0.9em 'DM Mono', monospace;
+}
+
+.assistant-markdown-code-block {
+  max-width: 100%;
+  margin: 0.75em 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid #d9e3e8;
+  border-radius: 6px;
+  background: #f3f6f7;
+  font: 0.9em/1.5 'DM Mono', monospace;
+  white-space: pre;
+}
+
+.assistant-markdown-code-block code {
+  font: inherit;
+}
+
+.assistant-markdown-table-scroll {
+  max-width: 100%;
+  margin: 0.75em 0;
+  overflow-x: auto;
+  border: 1px solid #d9e3e8;
+  border-radius: 6px;
+}
+
+.assistant-markdown-table-scroll table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.assistant-markdown-table-scroll th,
+.assistant-markdown-table-scroll td {
+  padding: 7px 9px;
+  border: 1px solid #d9e3e8;
+  text-align: left;
+  vertical-align: top;
+}
+
+.assistant-markdown-table-scroll th {
+  background: #edf3f5;
+  font-weight: 700;
+}
+
+.assistant-markdown blockquote {
+  padding-left: 0.8em;
+  border-left: 3px solid #9bb9bd;
+  color: #526674;
+}
+
+.assistant-markdown hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid #d9e3e8;
+}
+
+.tactical-chat-message-user {
+  justify-self: end;
+  border-color: #c8dff0;
+  background: #edf6fc;
+}
+
+.tactical-chat-message-user > strong {
+  color: #315d7a;
+}
+
+.tactical-response-provenance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-top: 9px;
+  color: #627482;
+  font: 10px 'DM Mono', monospace;
+}
+
+.tactical-answer-state {
+  font-weight: 700;
+}
+
+.tactical-answer-state-success {
+  color: #176e69;
+}
+
+.tactical-answer-state-warning {
+  color: #80621e;
+}
+
+.tactical-answer-state-error {
+  color: #8d2929;
+}
+
+.tactical-answer-citations {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(32, 132, 127, .2);
+}
+
+.tactical-answer-citations > strong {
+  color: #176e69;
+  font: 600 11px 'DM Mono', monospace;
+}
+
+.tactical-answer-citations > span {
+  color: #627482;
+  font-size: 11px;
+}
+
+.tactical-answer-citations ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.tactical-answer-citations li {
+  padding-left: 2px;
+  overflow-wrap: anywhere;
+}
+
+.tactical-answer-citations summary {
+  color: #315d7a;
+  font-size: 11px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.tactical-answer-citations details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 8px;
+  margin: 8px 0;
+  font-size: 10px;
+}
+
+.tactical-answer-citations details dt {
+  color: #627482;
+}
+
+.tactical-answer-citations details dd {
+  margin: 0;
+  color: #183247;
+  overflow-wrap: anywhere;
+}
+
+.tactical-answer-citations details p {
+  max-height: 16rem;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: 5px;
+  background: #f3f7f8;
+  color: #183247;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tactical-citation-list {
+  display: grid;
+  gap: 8px;
+  margin: 5px 0 0;
+  padding-left: 22px;
+}
+
+.tactical-citation-list li {
+  padding-left: 2px;
+}
+
+.tactical-citation-list li > span {
+  color: #526674;
+  font-size: 10px;
+}
+
+.tactical-citation-list li > p {
+  margin: 3px 0 0;
+  color: #183247;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.tactical-chat-loading {
+  justify-self: start;
+  padding: 8px 11px;
+  color: #526674;
+  font-size: 12px;
+}
+
+.tactical-loading-dots {
+  margin-right: 7px;
+  color: #20847f;
+  letter-spacing: 2px;
+}
+
+.tactical-chat-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e6b5b5;
+  border-radius: 6px;
+  background: #fff5f5;
+  color: #8d2929;
+  font-size: 12px;
+}
+
+.tactical-chat-error button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.tactical-copilot-composer {
+  display: grid;
+  gap: 8px;
+}
+
+.tactical-copilot-composer textarea {
+  width: 100%;
+  min-height: 74px;
+  resize: vertical;
+  border: 1px solid #cfdde4;
+  border-radius: 6px;
+  background: #fff;
+  color: #183247;
+  padding: 11px;
+  font: 13px 'Segoe UI', sans-serif;
+  line-height: 1.5;
+}
+
+.tactical-copilot-composer textarea:focus-visible,
+.tactical-chat-toolbar select:focus-visible {
+  outline: 1px solid #56a8a2;
+  border-color: #56a8a2;
+}
+
+.tactical-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tactical-composer-actions > span {
+  color: #627482;
+  font-size: 11px;
+}
+
+.tactical-incident-review {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid #eadfca;
+  border-radius: 8px;
+  background: #fffaf0;
+}
+
+.tactical-incident-review h3 {
+  margin: 4px 0 0;
+  color: #183247;
+  font-size: 16px;
+}
+
+.tactical-incident-review .tactical-copilot-response {
+  background: #fff;
+}
+
+.tactical-incident-review .tactical-copilot-response strong {
+  color: #80621e;
+}
+
+@media (max-width: 600px) {
+  .tactical-chat-toolbar {
+    grid-template-columns: 1fr;
+  }
+
+  .tactical-chat-toolbar > button {
+    justify-self: start;
+  }
+
+  .tactical-chat-message {
+    max-width: 96%;
+  }
 }

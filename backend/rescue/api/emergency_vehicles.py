@@ -76,7 +76,7 @@ def update_vehicle_location(vehicle_id: str, update: VehicleLocationUpdate) -> E
             vehicle_id, update.latitude, update.longitude
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail="Emergency vehicle not found.") from exc
 
 
 @router.post("/vehicles/{vehicle_id}/status", response_model=EmergencyVehicle)
@@ -86,8 +86,14 @@ def update_vehicle_status(vehicle_id: str, update: VehicleStatusUpdate) -> Emerg
         return emergency_vehicle_service.update_vehicle_status(vehicle_id, update.status)
     except ValueError as exc:
         if "does not exist" in str(exc):
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=404,
+                detail="Emergency vehicle not found.",
+            ) from exc
+        raise HTTPException(
+            status_code=422,
+            detail="Emergency vehicle status update is invalid.",
+        ) from exc
 
 
 @router.get(
@@ -138,4 +144,7 @@ def nearest_vehicle(
             latitude, longitude, vehicle_type
         ))
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail="No suitable vehicle is available for the requested location.",
+        ) from exc

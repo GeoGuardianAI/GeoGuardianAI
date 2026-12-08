@@ -40,6 +40,7 @@ def test_classify_image_returns_mocked_prediction(tmp_path, monkeypatch) -> None
     assert response.status_code == 200
     assert response.json() == {
         "asset_id": "image-test",
+        "model_source": "local_pytorch_checkpoint",
         "predicted_class": "flood",
         "confidence": 0.8,
         "probabilities": {"flood": 0.8, "wildfire": 0.2},

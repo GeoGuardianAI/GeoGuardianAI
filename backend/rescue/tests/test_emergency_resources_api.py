@@ -243,14 +243,16 @@ def test_cancel_resource_allocation_returns_cancelled_record() -> None:
     assert response.json()["status"] == "CANCELLED"
 
 
-def test_cancel_resource_allocation_does_not_restore_inventory() -> None:
+def test_cancel_resource_allocation_restores_inventory() -> None:
     resource = next(
         item
         for item in emergency_resource_service._RESOURCES
         if item.resource_id == "resource-food-ny-01"
     )
     allocation_id = _create_allocation()
-    allocated_quantity = resource.available_quantity
+    original_quantity = resource.available_quantity + allocation_service._ALLOCATIONS[
+        allocation_id
+    ].quantity
 
     response = client.post(
         "/cancel-resource-allocation",
@@ -258,7 +260,7 @@ def test_cancel_resource_allocation_does_not_restore_inventory() -> None:
     )
 
     assert response.status_code == 200
-    assert resource.available_quantity == allocated_quantity
+    assert resource.available_quantity == original_quantity
 
 
 def test_cancel_unknown_allocation_returns_404() -> None:
@@ -409,7 +411,7 @@ def test_completing_mission_releases_allocations_via_api_and_preserves_history()
     assert allocation_service._ALLOCATIONS[allocation_id].status == ResourceAllocationStatus.RELEASED
 
 
-def test_cancelling_mission_cancels_allocations_without_inventory_restoration_via_api() -> None:
+def test_cancelling_mission_cancels_allocations_and_restores_inventory_via_api() -> None:
     resource = next(
         item
         for item in emergency_resource_service._RESOURCES
@@ -418,7 +420,6 @@ def test_cancelling_mission_cancels_allocations_without_inventory_restoration_vi
     original_quantity = resource.available_quantity
     allocation_id = _create_allocation()
     allocation = allocation_service._ALLOCATIONS[allocation_id]
-    allocated_quantity = resource.available_quantity
 
     response = client.patch(
         f"/mission/{allocation.mission_id}/status",
@@ -432,8 +433,7 @@ def test_cancelling_mission_cancels_allocations_without_inventory_restoration_vi
     assert len(history_response.json()) == 1
     assert history_response.json()[0]["allocation_id"] == allocation_id
     assert history_response.json()[0]["status"] == "CANCELLED"
-    assert resource.available_quantity == allocated_quantity
-    assert resource.available_quantity == original_quantity - allocation.quantity
+    assert resource.available_quantity == original_quantity
     assert allocation_service._ALLOCATIONS[allocation_id].status == ResourceAllocationStatus.CANCELLED
 
 
@@ -441,7 +441,7 @@ def test_cancelling_mission_cancels_allocations_without_inventory_restoration_vi
     ("terminal_status", "expected_allocation_status", "restores_inventory"),
     [
         ("COMPLETED", ResourceAllocationStatus.RELEASED, True),
-        ("CANCELLED", ResourceAllocationStatus.CANCELLED, False),
+        ("CANCELLED", ResourceAllocationStatus.CANCELLED, True),
     ],
 )
 def test_repeated_terminal_mission_transition_preserves_inventory_and_history_via_api(
@@ -870,7 +870,7 @@ def test_mission_resource_recommendations_reject_terminal_missions(
     )
 
     assert response.status_code == 400
-    assert terminal_status.lower() in response.json()["detail"]
+    assert "terminal mission" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(
@@ -1015,7 +1015,7 @@ def test_mission_readiness_rejects_terminal_missions(terminal_status: str) -> No
     )
 
     assert response.status_code == 400
-    assert terminal_status.lower() in response.json()["detail"]
+    assert "terminal mission" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(

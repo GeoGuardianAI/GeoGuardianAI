@@ -1,10 +1,13 @@
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import JSONResponse
 
 from ai.api.chat import router as chat_router
 from ai.api.upload import router as document_upload_router
@@ -39,6 +42,59 @@ from backend.rescue.api.shelters import router as shelters_router
 from backend.rescue.api.weather import router as weather_router
 
 
+logger = logging.getLogger(__name__)
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+
+
+def cors_origins_from_environment() -> list[str]:
+    configured_origins = os.getenv("GEOGUARDIAN_CORS_ORIGINS")
+    if configured_origins is None or not configured_origins.strip():
+        return list(DEFAULT_CORS_ORIGINS)
+
+    origins = []
+    for configured_origin in configured_origins.split(","):
+        origin = configured_origin.strip()
+        if not origin:
+            continue
+        if "*" in origin:
+            raise RuntimeError(
+                "GEOGUARDIAN_CORS_ORIGINS must not contain a wildcard origin."
+            )
+
+        parsed_origin = urlsplit(origin)
+        try:
+            parsed_origin.port
+        except ValueError as exc:
+            raise RuntimeError(
+                "GEOGUARDIAN_CORS_ORIGINS contains an invalid origin."
+            ) from exc
+
+        if (
+            parsed_origin.scheme not in {"http", "https"}
+            or not parsed_origin.hostname
+            or parsed_origin.username is not None
+            or parsed_origin.password is not None
+            or parsed_origin.path not in {"", "/"}
+            or parsed_origin.query
+            or parsed_origin.fragment
+        ):
+            raise RuntimeError(
+                "GEOGUARDIAN_CORS_ORIGINS must be a comma-separated list of "
+                "HTTP(S) origins without paths or credentials."
+            )
+
+        origins.append(origin.rstrip("/"))
+
+    if not origins:
+        raise RuntimeError(
+            "GEOGUARDIAN_CORS_ORIGINS must contain at least one origin."
+        )
+    return list(dict.fromkeys(origins))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     default_database_path = (
@@ -68,11 +124,27 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=cors_origins_from_environment(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    logger.exception(
+        "Unhandled API exception while processing %s %s",
+        request.method,
+        request.url.path,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected error occurred. Please try again later."},
+    )
 
 app.include_router(hospitals_router)
 app.include_router(missions_router)
@@ -106,4 +178,5 @@ async def health() -> dict[str, str]:
     return {
         "status": "ok",
         "service": "resource-management",
+        "health_scope": "process_liveness_only",
     }

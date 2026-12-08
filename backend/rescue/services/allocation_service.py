@@ -22,7 +22,7 @@ from backend.rescue.models.allocation import (
     ResourceAllocationStatus,
 )
 from backend.rescue.models.audit_event import AuditEventType
-from backend.rescue.models.emergency_resource import ResourceType
+from backend.rescue.models.emergency_resource import EmergencyResource, ResourceType
 from backend.rescue.models.mission import Mission, MissionStatus
 from backend.rescue.models.hospital import Hospital
 from backend.rescue.models.rescue_team import Availability, RescueTeam
@@ -182,6 +182,14 @@ def _replace_allocation_cache(allocations: list[ResourceAllocation]) -> None:
     _ALLOCATIONS.update(refreshed)
 
 
+def _restore_resource_quantity(resource: EmergencyResource, quantity: int) -> None:
+    """Restore reserved stock without exceeding the recorded inventory total."""
+    restored_quantity = resource.available_quantity + quantity
+    if restored_quantity > resource.total_quantity:
+        raise ValueError("Restoring this allocation would exceed total inventory")
+    resource.available_quantity = restored_quantity
+
+
 def release_allocation(allocation_id: str) -> ResourceAllocation:
     """Release an allocation and restore its quantity to the shared inventory."""
     with _MISSION_ALLOCATION_LOCK:
@@ -203,7 +211,7 @@ def release_allocation(allocation_id: str) -> ResourceAllocation:
             )
             if resource is None:
                 raise ValueError(f"Resource '{allocation.resource_id}' does not exist")
-            resource.available_quantity += allocation.quantity
+            _restore_resource_quantity(resource, allocation.quantity)
             allocation.status = ResourceAllocationStatus.RELEASED
             persist_state(
                 {"resources": resources, "allocations": allocations},
@@ -227,7 +235,7 @@ def release_allocation(allocation_id: str) -> ResourceAllocation:
 
 
 def cancel_allocation(allocation_id: str) -> ResourceAllocation:
-    """Cancel an allocation without restoring its reserved inventory."""
+    """Cancel an allocation and restore its reserved inventory quantity."""
     with _MISSION_ALLOCATION_LOCK:
         with transaction() as connection:
             allocations = load_records(connection, "allocations", ResourceAllocation)
@@ -238,9 +246,19 @@ def cancel_allocation(allocation_id: str) -> ResourceAllocation:
             if allocation is None:
                 raise ValueError(f"Allocation '{allocation_id}' does not exist")
             _validate_active_allocation(allocation, "cancel")
+            resources = load_records(
+                connection, "resources", emergency_resource_service.EmergencyResource
+            )
+            resource = next(
+                (item for item in resources if item.resource_id == allocation.resource_id),
+                None,
+            )
+            if resource is None:
+                raise ValueError(f"Resource '{allocation.resource_id}' does not exist")
+            _restore_resource_quantity(resource, allocation.quantity)
             allocation.status = ResourceAllocationStatus.CANCELLED
             persist_state(
-                {"allocations": allocations},
+                {"resources": resources, "allocations": allocations},
                 audit_events=[
                     create_audit_event(
                         AuditEventType.RESOURCE_CANCELLED,
@@ -250,11 +268,12 @@ def cancel_allocation(allocation_id: str) -> ResourceAllocation:
                         summary={
                             "allocation_id": allocation.allocation_id,
                             "quantity": allocation.quantity,
-                            "inventory_restored": False,
+                            "inventory_restored": True,
                         },
                     )
                 ],
             )
+        emergency_resource_service._replace_resource_cache(resources)
         _replace_allocation_cache(allocations)
         return _ALLOCATIONS[allocation_id]
 
@@ -287,9 +306,9 @@ def settle_mission_allocations(
 ) -> None:
     """Settle active mission allocations on completion or cancellation.
 
-    Completion releases active allocations and restores inventory. Cancellation
-    cancels active allocations without restoring inventory, matching the manual
-    cancellation contract. Inactive allocation history is left unchanged.
+    Completion releases active allocations and cancellation marks them cancelled;
+    both transitions restore their reserved inventory. Inactive allocation
+    history is left unchanged.
     """
     if terminal_status not in {MissionStatus.COMPLETED, MissionStatus.CANCELLED}:
         raise ValueError("Mission allocations can only be settled at a terminal status")
@@ -301,17 +320,6 @@ def settle_mission_allocations(
             if allocation.mission_id == mission_id
             and allocation.status == ResourceAllocationStatus.ALLOCATED
         ]
-        if terminal_status == MissionStatus.COMPLETED:
-            resource_ids = {resource.resource_id for resource in emergency_resource_service._RESOURCES}
-            missing_resources = {
-                allocation.resource_id
-                for allocation in active_allocations
-                if allocation.resource_id not in resource_ids
-            }
-            if missing_resources:
-                missing_resource = sorted(missing_resources)[0]
-                raise ValueError(f"Resource '{missing_resource}' does not exist")
-
         original_statuses = {
             allocation.allocation_id: allocation.status
             for allocation in active_allocations
@@ -322,16 +330,24 @@ def settle_mission_allocations(
         }
         try:
             for allocation in active_allocations:
-                if terminal_status == MissionStatus.COMPLETED:
-                    resource = next(
+                resource = next(
+                    (
                         item
                         for item in emergency_resource_service._RESOURCES
                         if item.resource_id == allocation.resource_id
+                    ),
+                    None,
+                )
+                if resource is None:
+                    raise ValueError(
+                        f"Resource '{allocation.resource_id}' does not exist"
                     )
-                    resource.available_quantity += allocation.quantity
-                    allocation.status = ResourceAllocationStatus.RELEASED
-                else:
-                    allocation.status = ResourceAllocationStatus.CANCELLED
+                _restore_resource_quantity(resource, allocation.quantity)
+                allocation.status = (
+                    ResourceAllocationStatus.RELEASED
+                    if terminal_status == MissionStatus.COMPLETED
+                    else ResourceAllocationStatus.CANCELLED
+                )
             if persist:
                 persist_state(
                     {

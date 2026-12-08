@@ -1,4 +1,5 @@
-import os
+from html import escape
+from datetime import datetime, timezone
 from typing import Dict, Any
 
 class ReportCompiler:
@@ -7,12 +8,12 @@ class ReportCompiler:
         """
         Compiles disaster data into structured Markdown or HTML briefing reports.
         """
-        disaster_type = data.get("disaster_type", "Flood")
-        location = data.get("location", "District A")
-        severity = data.get("severity", "High")
-        status = data.get("status", "Active")
+        disaster_type = data.get("disaster_type", "Not provided")
+        location = data.get("location", "Not provided")
+        severity = data.get("severity", "Not provided")
+        status = data.get("status", "Not provided")
         recommendations = data.get("recommendations", [])
-        evidence = data.get("evidence", "Monitor water levels.")
+        evidence = data.get("evidence", "No evidence provided.")
         
         # Build list items
         rec_list = ""
@@ -20,10 +21,12 @@ class ReportCompiler:
             rec_list += f"- [ ] **Task**: {rec}\n"
             
         if not rec_list:
-            rec_list = "- [ ] **Task**: Dispatch local search and rescue teams.\n- [ ] **Task**: Secure major route bridges."
+            rec_list = "- No recommendations provided.\n"
 
         markdown_content = f"""# 🚨 GEOGUARDIAN AI - SITUATION BRIEFING REPORT
-**Incident Management Center** | Generated: 2026-07-29
+**Template-generated report** | Generated: {datetime.now(timezone.utc).date().isoformat()}
+
+*Values below are supplied inputs; this template does not independently verify incidents or recommendations.*
 
 ---
 
@@ -35,18 +38,18 @@ class ReportCompiler:
 
 ---
 
-## 📋 Recommended Action Plan (Derived from SOP)
+## 📋 Provided Action Plan
 {rec_list}
 
 ---
 
-## 🔍 Grounding & SOP Citations
-*Source documents referenced during assessment:*
+## 🔍 Evidence Supplied with Report
+*Evidence supplied for this report:*
 > {evidence}
 
 ---
 
-## ⚠️ Tactical Safety Warnings
+## ⚠️ Generic Template Safety Reminders (Not Incident-Specific)
 1. Clear all civilian vehicles within a 5km radius.
 2. Confirm secondary satellite links are functional.
 3. Responders must remain equipped with flood safety gear.
@@ -55,7 +58,15 @@ class ReportCompiler:
 """
 
         if format_type.lower() == "html":
-            # Convert Markdown to a clean styled HTML template
+            html_disaster_type = escape(str(disaster_type), quote=True)
+            html_location = escape(str(location), quote=True)
+            html_severity = escape(str(severity), quote=True)
+            html_status = escape(str(status), quote=True)
+            html_recommendations = "".join(
+                f"<li>{escape(str(rec), quote=True)}</li>"
+                for rec in recommendations
+            )
+            html_evidence = escape(str(evidence), quote=True)
             html_content = f"""
             <html>
             <head>
@@ -70,20 +81,21 @@ class ReportCompiler:
             </head>
             <body>
                 <h1>🚨 GeoGuardian AI - Incident Briefing Report</h1>
+                <p><em>Template-generated; supplied values are not independently verified.</em></p>
                 <div class="box">
                     <h2>Incident Overview</h2>
-                    <p><strong>Event Type:</strong> {disaster_type}</p>
-                    <p><strong>Location:</strong> {location}</p>
-                    <p><strong>Severity:</strong> {severity}</p>
-                    <p><strong>Status:</strong> {status}</p>
+                    <p><strong>Event Type:</strong> {html_disaster_type}</p>
+                    <p><strong>Location:</strong> {html_location}</p>
+                    <p><strong>Severity:</strong> {html_severity}</p>
+                    <p><strong>Status:</strong> {html_status}</p>
                 </div>
                 <h2>Recommended Action Plan</h2>
                 <ul>
-                    {"".join([f"<li>{rec}</li>" for rec in recommendations]) if recommendations else "<li>Dispatch search and rescue boats.</li><li>Set up safety barricades.</li>"}
+                    {html_recommendations if recommendations else "<li>No recommendations provided.</li>"}
                 </ul>
                 <div class="box warning">
-                    <h2>SOP Grounding Citations</h2>
-                    <p>{evidence}</p>
+                    <h2>Supplied Evidence</h2>
+                    <p>{html_evidence}</p>
                 </div>
             </body>
             </html>

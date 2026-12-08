@@ -29,6 +29,58 @@ def test_get_nearest_hospital_returns_correct_nearest_hospital() -> None:
     assert result.hospital_id == "blr-central-test"
 
 
+def test_nearest_hospital_skips_unavailable_and_capacity_exhausted_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unavailable = Hospital(
+        hospital_id="unavailable",
+        name="Unavailable",
+        latitude=12.9716,
+        longitude=77.5946,
+        bed_capacity=10,
+        available_beds=10,
+        icu_capacity=2,
+        available_icu=2,
+        emergency_available=False,
+    )
+    full = Hospital(
+        hospital_id="full",
+        name="Full",
+        latitude=12.9717,
+        longitude=77.5947,
+        bed_capacity=10,
+        available_beds=0,
+        icu_capacity=2,
+        available_icu=0,
+        emergency_available=True,
+    )
+    suitable = Hospital(
+        hospital_id="suitable",
+        name="Suitable",
+        latitude=13.0,
+        longitude=77.6,
+        bed_capacity=10,
+        available_beds=1,
+        icu_capacity=2,
+        available_icu=0,
+        emergency_available=True,
+    )
+    monkeypatch.setattr(
+        hospital_service, "_HOSPITALS", [unavailable, full, suitable]
+    )
+
+    assert hospital_service.get_nearest_hospital(12.9716, 77.5946) == suitable
+
+
+def test_no_hospital_is_returned_when_all_are_unavailable_or_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(hospital_service, "_HOSPITALS", [])
+
+    with pytest.raises(ValueError, match="no suitable hospital available"):
+        hospital_service.get_nearest_hospital(12.9716, 77.5946)
+
+
 def test_get_nearest_hospital_returns_different_hospitals_for_different_locations() -> None:
     first = hospital_service.get_nearest_hospital(12.9716, 77.5946)
     second = hospital_service.get_nearest_hospital(12.9698, 77.7499)

@@ -47,6 +47,14 @@ def test_operational_state_survives_service_restart(tmp_path: Path) -> None:
             disaster_type="flood",
             latitude=12.9716,
             longitude=77.5946,
+            severity=3,
+            evidence=[
+                {
+                    "class_name": "flood",
+                    "confidence": 0.88,
+                    "bbox": {"x1": 1, "y1": 2, "x2": 10, "y2": 20},
+                }
+            ],
         )
         linked_mission = detection_integration_service.create_mission_from_detection(
             detection,
@@ -118,6 +126,11 @@ def test_operational_state_survives_service_restart(tmp_path: Path) -> None:
         assert len(emergency_vehicle_service.get_vehicles()) == 6
         client = TestClient(app)
         assert client.get("/missions").json()[0]["mission_id"] == mission.mission_id
+        detection_links = client.get("/detection-mission-links")
+        assert detection_links.status_code == 200
+        assert detection_links.json()[0]["mission_id"] == "mission-0002"
+        assert detection_links.json()[0]["detection"]["severity"] == 3
+        assert detection_links.json()[0]["detection"]["evidence"][0]["class"] == "flood"
         assert client.get(
             f"/mission/{mission.mission_id}/allocations"
         ).json()[0]["status"] == "ALLOCATED"
@@ -141,7 +154,7 @@ def test_operational_state_survives_service_restart(tmp_path: Path) -> None:
             for event in linked_mission_events["items"]
         )
         assert client.get("/vehicles").json()[0]["vehicle_id"] == "ambulance-blr-01"
-        assert len(client.get("/shelters").json()) == 4
+        assert len(client.get("/shelters").json()) == 9
         repeated_detection = DisasterDetectionAdapter(
             detection_id="restart-detection",
             disaster_id="persisted-detection-disaster",

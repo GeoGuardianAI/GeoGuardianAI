@@ -19,7 +19,10 @@ async def segment(payload: AnalysisRequest, request: Request) -> dict:
         image = RasterService().read(image_path)
         return await SamService().segment(image)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid image or segmentation input.",
+        ) from exc
     except SamServiceUnavailableError as exc:
         raise HTTPException(
             status_code=503,

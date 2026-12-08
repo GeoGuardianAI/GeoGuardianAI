@@ -17,6 +17,7 @@ from backend.rescue.persistence import (
     transaction,
 )
 from backend.rescue.services import mission_service
+from backend.rescue.services import emergency_vehicle_service
 from backend.rescue.services.allocation_service import _MISSION_ALLOCATION_LOCK
 from backend.rescue.services.audit_service import create_audit_event
 
@@ -50,6 +51,10 @@ def create_mission_from_detection(
     with _MISSION_ALLOCATION_LOCK:
         prior_missions = dict(mission_service._MISSIONS)
         prior_next_number = mission_service._NEXT_MISSION_NUMBER
+        prior_vehicles = [
+            vehicle.model_copy(deep=True)
+            for vehicle in emergency_vehicle_service._VEHICLES
+        ]
         team = mission_service._get_team(team_id)
         prior_team_availability = team.availability
         prior_team_mission_id = team.current_mission_id
@@ -114,6 +119,7 @@ def create_mission_from_detection(
             mission_service._NEXT_MISSION_NUMBER = prior_next_number
             team.availability = prior_team_availability
             team.current_mission_id = prior_team_mission_id
+            emergency_vehicle_service._replace_vehicle_cache(prior_vehicles)
             raise
 
         if link is None:
@@ -127,5 +133,20 @@ def create_mission_from_detection(
 
 
 def get_detection_mission_link(detection_id: str) -> DetectionMissionLink | None:
-    """Return the durable local association, if this detection was used."""
+    """Return the persisted association, if this detection was used."""
+    with transaction() as connection:
+        links = load_records(connection, "detection_links", DetectionMissionLink)
+    _DETECTION_MISSION_LINKS.clear()
+    _DETECTION_MISSION_LINKS.update((item.detection_id, item) for item in links)
     return _DETECTION_MISSION_LINKS.get(detection_id)
+
+
+def list_detection_mission_links(limit: int = 500) -> list[DetectionMissionLink]:
+    """Return recent persisted detection-to-mission links, newest first."""
+    if not 1 <= limit <= 500:
+        raise ValueError("limit must be between 1 and 500")
+    with transaction() as connection:
+        links = load_records(connection, "detection_links", DetectionMissionLink)
+    _DETECTION_MISSION_LINKS.clear()
+    _DETECTION_MISSION_LINKS.update((item.detection_id, item) for item in links)
+    return list(reversed(links[-limit:]))

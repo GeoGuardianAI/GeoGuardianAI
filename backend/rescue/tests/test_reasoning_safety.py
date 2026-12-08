@@ -34,7 +34,11 @@ from ai.reasoning import ReasoningEngine
     ],
 )
 def test_caller_supplied_levels_do_not_create_an_evacuation_decision(incident):
-    request = ChatRequest(query="Assess this incident.", incident=incident)
+    request = ChatRequest(
+        query="Assess this incident.",
+        session_id="123e4567-e89b-42d3-a456-426614174000",
+        incident=incident,
+    )
 
     result = ReasoningEngine.process(
         request.query,
@@ -58,6 +62,7 @@ def test_caller_supplied_levels_do_not_create_an_evacuation_decision(incident):
 def test_matching_retrieved_threshold_text_does_not_verify_caller_levels():
     request = ChatRequest(
         query="Assess this incident.",
+        session_id="123e4567-e89b-42d3-a456-426614174000",
         incident={
             "river_level": 2.4,
             "critical_level": 1.8,
@@ -150,4 +155,69 @@ def test_informational_rag_reasoning_remains_available():
 
     assert result["severity"] == "Informational"
     assert result["evidence"][0]["source"] == "Emergency Planning Guide"
+    assert result["evidence"][0]["page"] is None
     assert result["recommendations"] == []
+
+
+def test_reasoning_cites_actual_page_and_never_uses_total_page_count():
+    result = ReasoningEngine.process(
+        "What rules apply to evacuation?",
+        retrieval_context={
+            "hits": [
+                {
+                    "id": "guide_chunk_0",
+                    "text": "Response teams must verify evacuation routes.",
+                    "score": 0.9,
+                    "metadata": {
+                        "title": "guide.pdf",
+                        "document_id": "guide",
+                        "chunk_id": "guide_chunk_0",
+                        "page_number": 2,
+                        "pages": 12,
+                        "start_char": 8,
+                        "end_char": 52,
+                        "chunk_index": 0,
+                        "embedding_provider": "sentence_transformers",
+                        "embedding_model": "BAAI/bge-small-en-v1.5",
+                        "embedding_dimension": 384,
+                    },
+                }
+            ],
+            "context": "",
+        },
+    )
+
+    evidence = result["evidence"][0]
+    rule = result["sop_rules"][0]
+    assert evidence["page"] == evidence["page_number"] == 2
+    assert evidence["page_status"] == "known"
+    assert evidence["document_id"] == "guide"
+    assert evidence["chunk_id"] == "guide_chunk_0"
+    assert evidence["start_char"] == 8
+    assert evidence["embedding_dimension"] == 384
+    assert rule["page"] == 2
+    assert rule["page_status"] == "known"
+
+
+def test_reasoning_marks_legacy_pdf_page_unknown_instead_of_using_page_count():
+    result = ReasoningEngine.process(
+        "What rules apply to evacuation?",
+        retrieval_context={
+            "hits": [
+                {
+                    "text": "Response teams must verify evacuation routes.",
+                    "score": 0.9,
+                    "metadata": {
+                        "title": "legacy.pdf",
+                        "pages": 12,
+                    },
+                }
+            ],
+            "context": "",
+        },
+    )
+
+    assert result["evidence"][0]["page"] is None
+    assert result["evidence"][0]["page_status"] == "legacy_page_unknown"
+    assert result["sop_rules"][0]["page"] is None
+    assert result["sop_rules"][0]["page_status"] == "legacy_page_unknown"

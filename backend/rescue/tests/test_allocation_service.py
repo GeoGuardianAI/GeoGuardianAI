@@ -188,7 +188,7 @@ def test_completing_mission_releases_active_allocations_and_preserves_history() 
     assert allocated_water == original_water
 
 
-def test_cancelling_mission_cancels_active_allocations_without_restoring_inventory() -> None:
+def test_cancelling_mission_cancels_active_allocations_and_restores_inventory() -> None:
     mission = _create_mission()
     resource = next(
         item
@@ -210,15 +210,15 @@ def test_cancelling_mission_cancels_active_allocations_without_restoring_invento
     ]
     assert active_allocation in history
     assert previously_released in history
-    assert resource.available_quantity == allocated_quantity
-    assert resource.available_quantity == original_quantity - 100
+    assert resource.available_quantity == original_quantity
+    assert allocated_quantity == original_quantity - 100
 
 
 @pytest.mark.parametrize(
     ("terminal_status", "expected_allocation_status", "restores_inventory"),
     [
         ("COMPLETED", ResourceAllocationStatus.RELEASED, True),
-        ("CANCELLED", ResourceAllocationStatus.CANCELLED, False),
+        ("CANCELLED", ResourceAllocationStatus.CANCELLED, True),
     ],
 )
 def test_repeated_terminal_mission_transition_does_not_settle_allocations_twice(
@@ -473,20 +473,20 @@ def test_failed_release_preserves_allocation_and_resource_state() -> None:
     assert resource.available_quantity == original_quantity
 
 
-def test_cancel_allocation_changes_allocated_status_without_restoring_inventory() -> None:
+def test_cancel_allocation_changes_status_and_restores_inventory() -> None:
     mission = _create_mission()
     resource = next(
         item
         for item in emergency_resource_service._RESOURCES
         if item.resource_id == "resource-food-ny-01"
     )
+    original_quantity = resource.available_quantity
     allocation = allocate_resource_to_mission(mission.mission_id, resource.resource_id, 100)
-    allocated_quantity = resource.available_quantity
 
     cancelled = cancel_allocation(allocation.allocation_id)
 
     assert cancelled.status == ResourceAllocationStatus.CANCELLED
-    assert resource.available_quantity == allocated_quantity
+    assert resource.available_quantity == original_quantity
 
 
 def test_cancel_allocation_preserves_record_fields() -> None:

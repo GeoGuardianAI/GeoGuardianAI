@@ -154,26 +154,38 @@ def update_vehicle_status(
 ) -> EmergencyVehicle:
     """Update a vehicle's operational status."""
     resolved_status = VehicleStatus(status)
-    with transaction() as connection:
-        vehicles = load_records(connection, "vehicles", EmergencyVehicle)
-        vehicle = next((item for item in vehicles if item.vehicle_id == vehicle_id), None)
-        if vehicle is None:
-            raise ValueError(f"Emergency vehicle '{vehicle_id}' does not exist")
-        original_status = vehicle.status
-        vehicle.status = resolved_status
-        persist_state(
-            {"vehicles": vehicles},
-            audit_events=[
-                create_audit_event(
-                    AuditEventType.VEHICLE_STATUS_CHANGED,
-                    vehicle_id=vehicle_id,
-                    summary={
-                        "from_status": original_status.value,
-                        "to_status": vehicle.status.value,
-                    },
+    from backend.rescue.services.allocation_service import _MISSION_ALLOCATION_LOCK
+
+    with _MISSION_ALLOCATION_LOCK:
+        with transaction() as connection:
+            vehicles = load_records(connection, "vehicles", EmergencyVehicle)
+            vehicle = next(
+                (item for item in vehicles if item.vehicle_id == vehicle_id), None
+            )
+            if vehicle is None:
+                raise ValueError(f"Emergency vehicle '{vehicle_id}' does not exist")
+            if (
+                (vehicle.assigned_mission_id is not None or vehicle.current_mission_id is not None)
+                and resolved_status != vehicle.status
+            ):
+                raise ValueError(
+                    "Vehicle status is managed by its active mission."
                 )
-            ],
-        )
+            original_status = vehicle.status
+            vehicle.status = resolved_status
+            persist_state(
+                {"vehicles": vehicles},
+                audit_events=[
+                    create_audit_event(
+                        AuditEventType.VEHICLE_STATUS_CHANGED,
+                        vehicle_id=vehicle_id,
+                        summary={
+                            "from_status": original_status.value,
+                            "to_status": vehicle.status.value,
+                        },
+                    )
+                ],
+            )
     _replace_vehicle_cache(vehicles)
     return get_vehicle(vehicle_id)
 

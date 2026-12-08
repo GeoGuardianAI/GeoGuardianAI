@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.rescue.models.detection_integration import DisasterDetectionAdapter
+from backend.rescue.models.detection_integration import (
+    DetectionMissionLink,
+    DisasterDetectionAdapter,
+)
 from backend.rescue.models.mission import Mission, MissionPriority
 from backend.rescue.services.detection_integration_service import (
     DuplicateDetectionError,
     create_mission_from_detection,
+    list_detection_mission_links,
 )
 
 router = APIRouter()
@@ -57,6 +61,34 @@ def create_mission_from_detection_endpoint(
             vehicle_id=request.vehicle_id,
         )
     except DuplicateDetectionError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Detection is already linked to a mission.",
+        ) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        detail = (
+            "Operator confirmation is required before mission creation."
+            if request.confirmed is not True
+            else "The detection mission request is invalid."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=detail,
+        ) from exc
+
+
+@router.get(
+    "/detection-mission-links",
+    response_model=list[DetectionMissionLink],
+    summary="List persisted detection-to-mission links",
+    description=(
+        "Return recent operator-confirmed links with the detection details used "
+        "to create each mission. Results are ordered newest first."
+    ),
+    tags=["Detection integration"],
+)
+def list_detection_mission_links_endpoint(
+    limit: int = Query(default=500, ge=1, le=500),
+) -> list[DetectionMissionLink]:
+    """Return persisted source detections for mission history."""
+    return list_detection_mission_links(limit)

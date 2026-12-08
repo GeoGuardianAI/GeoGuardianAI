@@ -90,8 +90,8 @@ def rank_missions_endpoint() -> MissionRankingResponse:
     summary="Create a rescue mission",
     description=(
         "Create a mission for an available rescue team and persist it in the configured "
-        "SQLite database. The service assigns the team and the mission receives its default "
-        "ASSIGNED lifecycle status."
+        "SQLite database. A supplied vehicle must also be available and is assigned with "
+        "the mission. The mission receives its default ASSIGNED lifecycle status."
     ),
     response_description="The created mission record.",
     tags=["Missions"],
@@ -109,7 +109,17 @@ def create_mission_endpoint(request: MissionCreateRequest) -> Mission:
             vehicle_id=request.vehicle_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        message = str(exc)
+        if "not available" in message or "unavailable" in message:
+            detail = "The requested team, vehicle, or hospital is not available."
+        elif "does not exist" in message:
+            detail = "The requested team, vehicle, or hospital does not exist."
+        else:
+            detail = "The mission could not be created from this request."
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=detail,
+        ) from exc
 
 
 @router.get(
@@ -125,7 +135,10 @@ def get_mission_endpoint(mission_id: str) -> Mission:
     try:
         return get_mission(mission_id)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Mission does not exist.",
+        ) from exc
 
 
 @router.get(
@@ -140,7 +153,10 @@ def get_mission_allocations_endpoint(mission_id: str) -> list[ResourceAllocation
         get_mission(mission_id)
         return get_allocations_for_mission(mission_id)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Mission does not exist.",
+        ) from exc
 
 
 @router.patch(
@@ -150,8 +166,8 @@ def get_mission_allocations_endpoint(mission_id: str) -> list[ResourceAllocation
     description=(
         "Update the lifecycle status of an existing mission, while enforcing the mission "
         "service's transition rules and team availability synchronization. Completing a mission "
-        "releases its active allocations and restores inventory; cancelling a mission cancels "
-        "its active allocations without restoring inventory."
+        "releases its active allocations and restores inventory; cancelling a mission marks "
+        "its active allocations cancelled and restores inventory."
     ),
     response_description="The updated mission record.",
     tags=["Missions"],
@@ -163,5 +179,11 @@ def update_mission_status_endpoint(mission_id: str, request: MissionStatusUpdate
     except ValueError as exc:
         message = str(exc)
         if "does not exist" in message:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=message) from exc
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message) from exc
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Mission does not exist.",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid mission status transition.",
+        ) from exc

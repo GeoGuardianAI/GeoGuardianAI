@@ -1,0 +1,208 @@
+.dashboard-content[hidden],
+.tactical-copilot-page[hidden] {
+  display: none !important;
+}
+
+.tactical-copilot-page {
+  flex: 1 1 0;
+  width: auto;
+  max-width: 1500px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 28px clamp(18px, 3vw, 42px) 42px;
+}
+
+.tactical-copilot-page .tactical-copilot {
+  gap: 18px;
+  margin: 0;
+  padding: 24px;
+}
+
+.tactical-copilot-page .tactical-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.tactical-copilot-page .tactical-page-header h1 {
+  margin: 5px 0 7px;
+  color: #17364b;
+  font: 600 clamp(28px, 3vw, 36px)/1.15 'Segoe UI', sans-serif;
+}
+
+.tactical-copilot-page .tactical-page-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.tactical-copilot-page .tactical-page-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tactical-copilot-page .tactical-provider-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #d6e1e6;
+  border-radius: 999px;
+  color: #526674;
+  font: 11px 'Segoe UI', sans-serif;
+}
+
+.tactical-copilot-page .tactical-provider-status::before {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #8497a3;
+  content: '';
+}
+
+.tactical-copilot-page .tactical-provider-status-success {
+  border-color: #b8ddce;
+  background: #f0faf5;
+  color: #176e55;
+}
+
+.tactical-copilot-page .tactical-provider-status-success::before {
+  background: #23885f;
+}
+
+.tactical-copilot-page .tactical-provider-status-error {
+  border-color: #e6b5b5;
+  background: #fff5f5;
+  color: #8d2929;
+}
+
+.tactical-copilot-page .tactical-provider-status-error::before {
+  background: #b94a4a;
+}
+
+.tactical-copilot-page .tactical-conversation-workspace {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid #d6e6ec;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.tactical-copilot-page .tactical-chat-history {
+  min-height: 390px;
+  max-height: min(62vh, 720px);
+  padding: 20px;
+}
+
+.tactical-copilot-page .tactical-empty-state {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 340px;
+  text-align: center;
+}
+
+.tactical-copilot-page .tactical-empty-state-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid #cce3e0;
+  border-radius: 14px;
+  background: #eaf5f3;
+  color: #207d79;
+  font-size: 24px;
+}
+
+.tactical-copilot-page .tactical-empty-state h2 {
+  margin: 0;
+  color: #17364b;
+  font: 600 24px 'Segoe UI', sans-serif;
+}
+
+.tactical-copilot-page .tactical-empty-state > p {
+  max-width: 560px;
+  margin: 0;
+  color: #526674;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.tactical-copilot-page .tactical-suggested-prompts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  width: min(100%, 760px);
+  margin-top: 8px;
+}
+
+.tactical-copilot-page .tactical-suggested-prompts button {
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid #d6e6ec;
+  border-radius: 7px;
+  background: #f8fbfc;
+  color: #315d7a;
+  text-align: left;
+  font: 12px 'Segoe UI', sans-serif;
+  transition: border-color .18s, background .18s, transform .18s;
+}
+
+.tactical-copilot-page .tactical-suggested-prompts button:hover {
+  transform: translateY(-1px);
+  border-color: #56a8a2;
+  background: #eef7f5;
+}
+
+.tactical-copilot-page .tactical-copilot-composer textarea {
+  min-height: 100px;
+}
+
+.tactical-copilot-page .tactical-document-workspace,
+.tactical-copilot-page .tactical-incident-review {
+  padding: 18px;
+}
+
+@media (max-width: 720px) {
+  .tactical-copilot-page {
+    padding: 72px 18px 34px;
+  }
+
+  .tactical-copilot-page .tactical-copilot {
+    padding: 18px;
+  }
+
+  .tactical-copilot-page .tactical-page-header {
+    flex-direction: column;
+  }
+
+  .tactical-copilot-page .tactical-page-header-actions {
+    justify-content: flex-start;
+  }
+
+  .tactical-copilot-page .tactical-chat-history {
+    min-height: 360px;
+    max-height: 60vh;
+    padding: 12px;
+  }
+}
+
+@media (max-width: 520px) {
+  .tactical-copilot-page .tactical-suggested-prompts {
+    grid-template-columns: 1fr;
+  }
+
+  .tactical-copilot-page .tactical-provider-status {
+    font-size: 10px;
+  }
+}

@@ -24,12 +24,19 @@ def classify_uploaded_image(
     try:
         result = classify_image(image_path)
     except InvalidImageError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail="Unable to read a valid image.",
+        ) from exc
     except ClassifierUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Image classifier is unavailable or not configured.",
+        ) from exc
 
     return {
         "asset_id": payload.asset_id,
+        "model_source": "local_pytorch_checkpoint",
         "predicted_class": result.predicted_class,
         "confidence": result.confidence,
         "probabilities": result.probabilities,

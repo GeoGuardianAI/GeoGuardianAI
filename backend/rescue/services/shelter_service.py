@@ -6,10 +6,19 @@ to find the nearest shelter with emergency availability and open capacity.
 
 from __future__ import annotations
 
+from threading import RLock
+
 from backend.rescue.models.shelter import EmergencyShelter, Shelter, ShelterStatus
-from backend.rescue.persistence import load_or_seed, persist_state
+from backend.rescue.persistence import (
+    load_or_seed,
+    load_records,
+    persist_state,
+    transaction,
+)
 from backend.rescue.utils.geo import haversine_km
 
+
+_SHELTER_LOCK = RLock()
 
 # Deterministic, realistic mock shelters for local testing.
 # The list order is used as a stable tie-breaker when distances match.
@@ -105,42 +114,121 @@ _EMERGENCY_SHELTERS = load_or_seed(
 )
 
 
+def _normalize_legacy_shelter(shelter: Shelter) -> EmergencyShelter:
+    available_capacity = shelter.available_spaces
+    status = (
+        ShelterStatus.CLOSED
+        if not shelter.emergency_available
+        else ShelterStatus.FULL
+        if available_capacity == 0
+        else ShelterStatus.ACCEPTING_EVACUEES
+    )
+    return EmergencyShelter(
+        shelter_id=shelter.shelter_id,
+        name=shelter.name,
+        latitude=shelter.latitude,
+        longitude=shelter.longitude,
+        capacity=shelter.capacity,
+        available_capacity=available_capacity,
+        status=status,
+    )
+
+
+def _all_shelters() -> list[EmergencyShelter]:
+    return [
+        *(_normalize_legacy_shelter(shelter) for shelter in _SHELTERS),
+        *(shelter.model_copy(deep=True) for shelter in _EMERGENCY_SHELTERS),
+    ]
+
+
 def get_shelters() -> list[EmergencyShelter]:
-    """Return all emergency shelters in registry order."""
-    return list(_EMERGENCY_SHELTERS)
+    """Return both persisted shelter registries in one normalized API shape."""
+    return _all_shelters()
 
 
 def get_available_shelters() -> list[EmergencyShelter]:
     """Return shelters accepting evacuees with open capacity."""
     return [
         shelter
-        for shelter in _EMERGENCY_SHELTERS
+        for shelter in _all_shelters()
         if shelter.status in {ShelterStatus.ACCEPTING_EVACUEES, ShelterStatus.AVAILABLE}
         and shelter.available_capacity > 0
     ]
 
 
 def get_emergency_shelter(shelter_id: str) -> EmergencyShelter:
-    """Return an emergency shelter by ID."""
-    for shelter in _EMERGENCY_SHELTERS:
+    """Return a shelter by ID using the normalized public representation."""
+    for shelter in get_shelters():
         if shelter.shelter_id == shelter_id:
             return shelter
     raise ValueError(f"Emergency shelter '{shelter_id}' does not exist")
 
 
 def update_available_capacity(shelter_id: str, available_capacity: int) -> EmergencyShelter:
-    """Update a shelter's available capacity."""
-    shelter = get_emergency_shelter(shelter_id)
-    if available_capacity < 0 or available_capacity > shelter.capacity:
-        raise ValueError("available_capacity must be between 0 and capacity")
-    original_capacity = shelter.available_capacity
-    shelter.available_capacity = available_capacity
-    try:
-        persist_state({"emergency_shelters": _EMERGENCY_SHELTERS})
-    except Exception:
-        shelter.available_capacity = original_capacity
-        raise
-    return shelter
+    """Update either persisted shelter schema without exceeding total capacity."""
+    with _SHELTER_LOCK:
+        with transaction() as connection:
+            legacy_shelters = load_records(connection, "shelters", Shelter)
+            emergency_shelters = load_records(
+                connection, "emergency_shelters", EmergencyShelter
+            )
+            legacy = next(
+                (item for item in legacy_shelters if item.shelter_id == shelter_id),
+                None,
+            )
+            if legacy is not None:
+                if not 0 <= available_capacity <= legacy.capacity:
+                    raise ValueError("available_capacity must be between 0 and capacity")
+                legacy.occupied = legacy.capacity - available_capacity
+                persist_state({"shelters": legacy_shelters})
+                updated = _normalize_legacy_shelter(legacy)
+            else:
+                shelter = next(
+                    (
+                        item
+                        for item in emergency_shelters
+                        if item.shelter_id == shelter_id
+                    ),
+                    None,
+                )
+                if shelter is None:
+                    raise ValueError(f"Emergency shelter '{shelter_id}' does not exist")
+                if not 0 <= available_capacity <= shelter.capacity:
+                    raise ValueError("available_capacity must be between 0 and capacity")
+
+                shelter.available_capacity = available_capacity
+                if available_capacity == 0 and shelter.status != ShelterStatus.CLOSED:
+                    shelter.status = ShelterStatus.FULL
+                elif available_capacity > 0 and shelter.status == ShelterStatus.FULL:
+                    shelter.status = ShelterStatus.ACCEPTING_EVACUEES
+                persist_state({"emergency_shelters": emergency_shelters})
+                updated = shelter.model_copy(deep=True)
+
+        _SHELTERS[:] = legacy_shelters
+        _EMERGENCY_SHELTERS[:] = emergency_shelters
+        return updated
+
+
+def get_nearest_available_shelter(
+    latitude: float, longitude: float
+) -> tuple[EmergencyShelter, float]:
+    """Return the nearest open shelter from both registries and its distance."""
+    if not (-90.0 <= latitude <= 90.0):
+        raise ValueError("latitude must be between -90 and 90")
+    if not (-180.0 <= longitude <= 180.0):
+        raise ValueError("longitude must be between -180 and 180")
+
+    suitable_shelters = get_available_shelters()
+    if not suitable_shelters:
+        raise ValueError("no suitable shelter available")
+
+    shelter = min(
+        suitable_shelters,
+        key=lambda item: haversine_km(latitude, longitude, item.latitude, item.longitude),
+    )
+    return shelter, haversine_km(
+        latitude, longitude, shelter.latitude, shelter.longitude
+    )
 
 
 def get_nearest_available_emergency_shelter(

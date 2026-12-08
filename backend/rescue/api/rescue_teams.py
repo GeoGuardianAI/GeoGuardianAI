@@ -33,4 +33,7 @@ def available_teams(
     try:
         return get_available_teams(latitude=latitude, longitude=longitude, specialization=specialization)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail="Available rescue teams could not be found for the requested location.",
+        ) from exc

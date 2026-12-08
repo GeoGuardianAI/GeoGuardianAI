@@ -81,6 +81,28 @@ def test_status_update_changes_vehicle_status() -> None:
     assert response.json()["status"] == "IN_TRANSIT"
 
 
+def test_status_update_cannot_override_active_mission_assignment() -> None:
+    mission_response = client.post(
+        "/mission",
+        json={
+            "team_id": "rescue-ny-01",
+            "disaster_id": "vehicle-status-test",
+            "destination_latitude": 40.7128,
+            "destination_longitude": -74.0060,
+            "vehicle_id": "ambulance-blr-01",
+        },
+    )
+    assert mission_response.status_code == 201
+
+    response = client.post(
+        "/vehicles/ambulance-blr-01/status",
+        json={"status": "AVAILABLE"},
+    )
+
+    assert response.status_code == 422
+    assert client.get("/vehicles").json()[0]["status"] == "ASSIGNED"
+
+
 def test_status_update_rejects_invalid_status() -> None:
     response = client.post(
         "/vehicles/ambulance-blr-01/status",

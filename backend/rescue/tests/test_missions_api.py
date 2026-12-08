@@ -174,15 +174,38 @@ def test_post_mission_accepts_vehicle_id_none() -> None:
 
 
 def test_post_mission_preserves_provided_hospital_id() -> None:
-    response = client.post("/mission", json=_valid_payload(hospital_id="hosp-123"))
+    response = client.post(
+        "/mission", json=_valid_payload(hospital_id="blr-central-test")
+    )
     assert response.status_code == 201
-    assert response.json()["hospital_id"] == "hosp-123"
+    assert response.json()["hospital_id"] == "blr-central-test"
+
+
+@pytest.mark.parametrize(
+    "hospital_id",
+    ["blr-electronic-city-test", "blr-yelahanka-test"],
+)
+def test_post_mission_rejects_unavailable_or_full_hospital(hospital_id: str) -> None:
+    response = client.post("/mission", json=_valid_payload(hospital_id=hospital_id))
+
+    assert response.status_code == 400
+    assert "hospital" in response.json()["detail"].lower()
 
 
 def test_post_mission_preserves_provided_vehicle_id() -> None:
-    response = client.post("/mission", json=_valid_payload(vehicle_id="vehicle-456"))
+    response = client.post(
+        "/mission", json=_valid_payload(vehicle_id="ambulance-blr-01")
+    )
     assert response.status_code == 201
-    assert response.json()["vehicle_id"] == "vehicle-456"
+    assert response.json()["vehicle_id"] == "ambulance-blr-01"
+
+
+@pytest.mark.parametrize("vehicle_id", ["missing-vehicle", "ambulance-mia-02"])
+def test_post_mission_rejects_unknown_or_unavailable_vehicle(vehicle_id: str) -> None:
+    response = client.post("/mission", json=_valid_payload(vehicle_id=vehicle_id))
+
+    assert response.status_code == 400
+    assert "vehicle" in response.json()["detail"].lower()
 
 
 def test_post_mission_invalid_destination_latitude_returns_422() -> None:
@@ -390,7 +413,12 @@ def test_get_mission_unknown_id_returns_http_404() -> None:
 
 
 def test_get_mission_retrieved_values_match_created_mission() -> None:
-    create_response = client.post("/mission", json=_valid_payload(hospital_id="hosp-99", vehicle_id="veh-99"))
+    create_response = client.post(
+        "/mission",
+        json=_valid_payload(
+            hospital_id="blr-central-test", vehicle_id="ambulance-blr-01"
+        ),
+    )
     created = create_response.json()
 
     response = client.get(f"/mission/{created['mission_id']}")
@@ -624,7 +652,9 @@ def test_patch_mission_missing_status_returns_http_422() -> None:
 def test_patch_mission_preserves_other_fields() -> None:
     create_response = client.post(
         "/mission",
-        json=_valid_payload(hospital_id="hospital-88", vehicle_id="vehicle-88"),
+        json=_valid_payload(
+            hospital_id="blr-central-test", vehicle_id="ambulance-blr-01"
+        ),
     )
     created = create_response.json()
     mission_id = created["mission_id"]

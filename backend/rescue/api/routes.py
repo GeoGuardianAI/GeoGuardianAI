@@ -13,8 +13,9 @@ router = APIRouter()
     response_model=RouteResponse,
     summary="Calculate emergency response route",
     description=(
-        "Provide a deterministic mock route estimate between two geographic points "
-        "for emergency response planning and risk evaluation."
+        "Provide a deterministic estimate. Without caller-supplied route candidates, "
+        "distance is Haversine straight-line distance and duration uses a fixed-speed "
+        "approximation; no road-network or live-traffic service is used."
     ),
     response_description=(
         "Returns the estimated distance in kilometers, travel duration in minutes, "

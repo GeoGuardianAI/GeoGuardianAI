@@ -1,6 +1,13 @@
 ﻿import time
+import re
 from collections import OrderedDict
 from typing import List, Dict, Any
+
+
+SESSION_ID_PATTERN = (
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+)
+_SESSION_ID_RE = re.compile(SESSION_ID_PATTERN)
 
 
 class ConversationMemoryManager:
@@ -13,8 +20,8 @@ class ConversationMemoryManager:
 
     @staticmethod
     def _validate_session_id(session_id: str) -> None:
-        if not isinstance(session_id, str) or not session_id.strip():
-            raise ValueError("session_id must be a non-empty string.")
+        if not isinstance(session_id, str) or not _SESSION_ID_RE.fullmatch(session_id):
+            raise ValueError("session_id must be a canonical UUID v4.")
 
     def add_message(self, session_id: str, role: str, content: str):
         self._validate_session_id(session_id)

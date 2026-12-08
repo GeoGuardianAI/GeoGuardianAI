@@ -3,9 +3,8 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from backend.rescue.models.shelter import EmergencyShelter, Shelter
+from backend.rescue.models.shelter import EmergencyShelter
 from backend.rescue.services import shelter_service
-from backend.rescue.services.shelter_service import get_nearest_shelter
 
 router = APIRouter()
 
@@ -45,17 +44,23 @@ def update_shelter_capacity(
         )
     except ValueError as exc:
         if "does not exist" in str(exc):
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=404,
+                detail="Emergency shelter not found.",
+            ) from exc
+        raise HTTPException(
+            status_code=422,
+            detail="Shelter capacity update is invalid.",
+        ) from exc
 
 
 @router.get(
     "/nearest-shelter",
-    response_model=None,
+    response_model=ShelterDistanceResponse,
     summary="Find the nearest suitable shelter",
     description=(
-        "Return the nearest emergency shelter with available capacity to the "
-        "provided latitude and longitude using the shelter service."
+        "Return the nearest accepting shelter with available capacity from both "
+        "persisted shelter registries."
     ),
 )
 def nearest_shelter(
@@ -65,18 +70,17 @@ def nearest_shelter(
     longitude: float = Query(
         ..., ge=-180.0, le=180.0, description="Longitude in decimal degrees between -180 and 180"
     ),
-) -> Shelter | EmergencyShelter | ShelterDistanceResponse:
+) -> ShelterDistanceResponse:
     """Return the nearest suitable shelter for the requested coordinates."""
     try:
-        # Keep the original legacy fixture contract intact while exposing the
-        # new tracking response for Bengaluru emergency shelter queries.
-        if 10.0 <= latitude <= 15.0 and 74.0 <= longitude <= 80.0:
-            shelter, distance = shelter_service.get_nearest_available_emergency_shelter(
-                latitude, longitude
-            )
-            return ShelterDistanceResponse(
-                **shelter.model_dump(), distance_km=round(distance, 3)
-            )
-        return get_nearest_shelter(latitude, longitude)
+        shelter, distance = shelter_service.get_nearest_available_shelter(
+            latitude, longitude
+        )
+        return ShelterDistanceResponse(
+            **shelter.model_dump(), distance_km=round(distance, 3)
+        )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail="no suitable shelter available",
+        ) from exc

@@ -1,0 +1,90 @@
+SYNTHETIC EDUCATIONAL TRAINING DOCUMENT — NOT OFFICIAL EMERGENCY GUIDANCE.
+
+EARTHQUAKE EMERGENCY RESPONSE AND PREPAREDNESS
+Document ID: EQ-TRAIN-01
+Version: 1.0
+Status: Fictional tabletop training material
+
+Purpose and scope
+This document describes a fictional exercise for classroom discussion and local RAG
+demonstration. All scenario names, counts, roles, inventory quantities, and times
+below are invented. They are not real locations, official recommendations, or
+instructions for an actual emergency. Use current local emergency-management
+guidance and qualified professional advice for real situations.
+
+1. EARTHQUAKE PREPAREDNESS
+The fictional exercise takes place in Zone E-7. Its roster contains 12 households:
+9 contact cards are marked confirmed and 3 are marked pending. These are exercise
+records only.
+
+The tabletop plan assigns four exercise roles: Safety Observer, Communications
+Lead, First-Aid Liaison, and Accountability Recorder. Participants review the
+protective-action material approved by their own organization before the exercise;
+this synthetic document does not supply or replace that material.
+
+2. IMMEDIATE ACTIONS DURING AN EARTHQUAKE
+For the drill, the facilitator announces a 30-second simulated-shaking cue. That
+duration is only a tabletop timing device and is not a claim about how long an
+earthquake will last. Participants rehearse the protective actions in their
+separately approved local drill material, not instructions invented here.
+
+The fictional practice group has 18 participants: Team Cedar has 8 and Team Amber
+has 10. During the scenario, Team Cedar reports one blocked practice corridor to
+the facilitator. It is recorded for exercise review and is not a report about a
+real building.
+
+3. EVACUATION AND POST-EARTHQUAKE SAFETY
+Marker ALPHA is a fictional label on the exercise map, not a real assembly location
+or route. At 09:20 exercise time, the attendance board records 17 of 18
+participants accounted for; one person remains pending confirmation. The record
+does not assume that an unconfirmed person is safe or assign that person a real
+location.
+
+The scenario treats building and route conditions as unknown until reviewed by
+appropriate local authorities and qualified professionals. No participant is
+authorized by this document to assess structural safety or declare a real route
+safe.
+
+4. EMERGENCY RESOURCES AND THEIR PURPOSES
+The fictional exercise cache lists the following items and uses. Quantities describe
+this made-up inventory only; they are not recommended emergency-supply amounts.
+
+- 2 battery radios: receive simulated status messages from the exercise desk.
+- 4 headlamps: serve as visibility props in an area already designated safe for
+  the tabletop activity; they do not justify entering a damaged structure.
+- 6 high-visibility vests: identify exercise observers and route marshals, not
+  people with real-world authority.
+- 1 accountability board: record exercise check-ins and the pending headcount.
+- 2 sealed first-aid pouches: demonstration props; actual care must be handled by
+  qualified responders using applicable guidance.
+- 3 inspection tags: mark locations on the exercise map as awaiting review; they
+  must not be used to assess or mark real structures.
+
+5. COMMUNICATION AND COORDINATION
+The fictional coordination desk at Zone E-7 records updates in this order: team
+call sign, exercise zone, people counted, support request, and exercise time.
+
+At 09:20, Team Cedar reports 8 of 8 participants accounted for. Team Amber reports
+9 of 10 accounted for. The desk total is therefore 17 of 18, with one person still
+pending confirmation. This is a fictional exercise entry, not a real dispatch or
+verified incident report.
+
+Only the designated exercise Communications Lead records the scenario-wide
+summary. The role assignment does not grant authority to contact or dispatch real
+teams.
+
+6. IMPORTANT SAFETY LIMITATIONS AND VERIFICATION REQUIREMENTS
+This is a synthetic educational document, not official emergency guidance. It
+contains no real earthquake magnitude, damage assessment, building inspection,
+evacuation route, shelter location, hospital, emergency telephone number, or
+real-time resource availability.
+
+Before any real-world use, verify protective actions, routes, shelter status,
+structural conditions, medical decisions, resource availability, and emergency
+contacts with current local authorities, emergency services, and qualified
+professionals. Do not treat fictional names, counts, timings, or exercise records
+as evidence about actual conditions.
+
+For an actual emergency, contact the appropriate local emergency services and
+follow current official instructions. This document cannot authorize deployments,
+resource allocation, or operational decisions.

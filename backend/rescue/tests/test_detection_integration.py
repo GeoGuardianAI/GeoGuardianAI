@@ -13,6 +13,7 @@ from backend.rescue.models.detection_integration import (
 from backend.rescue.persistence import load_or_seed
 from backend.rescue.services import (
     detection_integration_service,
+    emergency_vehicle_service,
     mission_service,
     rescue_team_service,
 )
@@ -28,6 +29,10 @@ _ORIGINAL_TEAMS = {
     team.team_id: team.model_copy(deep=True)
     for team in rescue_team_service._RESCUE_TEAMS
 }
+_ORIGINAL_VEHICLES = [
+    vehicle.model_copy(deep=True)
+    for vehicle in emergency_vehicle_service._VEHICLES
+]
 _ORIGINAL_DETECTION_LINKS = {
     detection_id: link.model_copy(deep=True)
     for detection_id, link in detection_integration_service._DETECTION_MISSION_LINKS.items()
@@ -46,6 +51,9 @@ def restore_service_state():
     mission_service._NEXT_MISSION_NUMBER = _ORIGINAL_NEXT_MISSION_NUMBER
     rescue_team_service._RESCUE_TEAMS[:] = [
         team.model_copy(deep=True) for team in _ORIGINAL_TEAMS.values()
+    ]
+    emergency_vehicle_service._VEHICLES[:] = [
+        vehicle.model_copy(deep=True) for vehicle in _ORIGINAL_VEHICLES
     ]
     detection_integration_service._DETECTION_MISSION_LINKS.clear()
     detection_integration_service._DETECTION_MISSION_LINKS.update(
@@ -66,6 +74,9 @@ def restore_service_state():
     rescue_team_service._RESCUE_TEAMS[:] = [
         team.model_copy(deep=True) for team in _ORIGINAL_TEAMS.values()
     ]
+    emergency_vehicle_service._VEHICLES[:] = [
+        vehicle.model_copy(deep=True) for vehicle in _ORIGINAL_VEHICLES
+    ]
     detection_integration_service._DETECTION_MISSION_LINKS.clear()
     detection_integration_service._DETECTION_MISSION_LINKS.update(
         {
@@ -84,6 +95,13 @@ def _valid_payload(**detection_overrides):
         "longitude": 77.5946,
         "severity": 4,
         "confidence": 0.93,
+        "evidence": [
+            {
+                "class_name": "flood",
+                "confidence": 0.93,
+                "bbox": {"x1": 1, "y1": 2, "x2": 10, "y2": 20},
+            }
+        ],
         "affected_population": 1200,
         "critical_infrastructure": True,
     }
@@ -119,12 +137,17 @@ def test_confirmed_detection_maps_source_id_and_coordinates_to_mission() -> None
     assert link is not None
     assert link.mission_id == mission["mission_id"]
     assert link.detection.confidence == 0.93
+    assert link.detection.evidence[0].class_name == "flood"
     persisted_links = load_or_seed("detection_links", [], DetectionMissionLink)
     assert any(
         persisted.detection_id == "member1-detection-unique-valid"
         and persisted.mission_id == mission["mission_id"]
         for persisted in persisted_links
     )
+    history = client.get("/detection-mission-links")
+    assert history.status_code == 200
+    assert history.json()[0]["mission_id"] == mission["mission_id"]
+    assert history.json()[0]["detection"]["evidence"][0]["class"] == "flood"
 
 
 def test_detection_mission_requires_explicit_confirmation() -> None:
@@ -194,6 +217,8 @@ def test_failed_detection_link_write_rolls_back_mission_and_team(monkeypatch) ->
         if team.team_id == "rescue-ny-01"
     )
     original_team_state = (team.availability, team.current_mission_id)
+    vehicle = emergency_vehicle_service.get_vehicle("ambulance-blr-01")
+    original_vehicle_state = vehicle.model_copy(deep=True)
     original_missions = dict(mission_service._MISSIONS)
 
     monkeypatch.setattr(
@@ -207,10 +232,12 @@ def test_failed_detection_link_write_rolls_back_mission_and_team(monkeypatch) ->
             team_id="rescue-ny-01",
             priority="HIGH",
             confirmed=True,
+            vehicle_id="ambulance-blr-01",
         )
 
     assert mission_service._MISSIONS == original_missions
     assert (team.availability, team.current_mission_id) == original_team_state
+    assert vehicle == original_vehicle_state
     assert (
         detection_integration_service.get_detection_mission_link(
             detection.detection_id

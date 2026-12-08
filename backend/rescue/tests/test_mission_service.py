@@ -4,8 +4,11 @@ import pytest
 
 import backend.rescue.services.mission_service as mission_service
 import backend.rescue.services.rescue_team_service as rescue_team_service
+from backend.rescue.models.hospital import Hospital
+from backend.rescue.models.emergency_vehicle import VehicleStatus
 from backend.rescue.models.mission import Mission, MissionPriority, MissionStatus
 from backend.rescue.models.rescue_team import Availability
+from backend.rescue.services import emergency_vehicle_service
 
 
 _ORIGINAL_TEAM_STATE = {
@@ -452,8 +455,8 @@ def test_updating_status_preserves_other_fields() -> None:
         destination_latitude=40.7128,
         destination_longitude=-74.0060,
         priority=MissionPriority.HIGH,
-        hospital_id="nyc-central",
-        vehicle_id="vehicle-01",
+        hospital_id="blr-central-test",
+        vehicle_id="ambulance-blr-01",
     )
 
     updated = mission_service.update_mission_status(mission.mission_id, MissionStatus.DEPLOYED)
@@ -467,6 +470,66 @@ def test_updating_status_preserves_other_fields() -> None:
     assert updated.destination_longitude == mission.destination_longitude
     assert updated.priority == mission.priority
     assert updated.created_at == mission.created_at
+
+
+def test_mission_assignment_reserves_vehicle_until_terminal_transition() -> None:
+    mission = mission_service.create_mission(
+        team_id="rescue-ny-01",
+        disaster_id="disaster-vehicle",
+        destination_latitude=40.7128,
+        destination_longitude=-74.0060,
+        vehicle_id="ambulance-blr-01",
+    )
+    assigned_vehicle = emergency_vehicle_service.get_vehicle("ambulance-blr-01")
+    assert assigned_vehicle.status == VehicleStatus.ASSIGNED
+    assert assigned_vehicle.assigned_mission_id == mission.mission_id
+    assert assigned_vehicle.current_mission_id == mission.mission_id
+
+    with pytest.raises(ValueError, match="not available for assignment"):
+        mission_service.create_mission(
+            team_id="rescue-la-01",
+            disaster_id="another-disaster",
+            destination_latitude=34.0522,
+            destination_longitude=-118.2437,
+            vehicle_id="ambulance-blr-01",
+        )
+
+    mission_service.update_mission_status(mission.mission_id, MissionStatus.DEPLOYED)
+    assert assigned_vehicle.status == VehicleStatus.IN_TRANSIT
+    assert assigned_vehicle.current_mission_id == mission.mission_id
+
+    mission_service.update_mission_status(mission.mission_id, MissionStatus.CANCELLED)
+    assert assigned_vehicle.status == VehicleStatus.AVAILABLE
+    assert assigned_vehicle.assigned_mission_id is None
+    assert assigned_vehicle.current_mission_id is None
+
+
+def test_mission_rejects_unavailable_hospital_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hospital = Hospital(
+        hospital_id="unavailable-hospital",
+        name="Unavailable Hospital",
+        latitude=12.9716,
+        longitude=77.5946,
+        bed_capacity=10,
+        available_beds=0,
+        icu_capacity=2,
+        available_icu=0,
+        emergency_available=False,
+    )
+    monkeypatch.setattr(
+        mission_service.hospital_service, "_HOSPITALS", [hospital]
+    )
+
+    with pytest.raises(ValueError, match="unavailable or has no remaining capacity"):
+        mission_service.create_mission(
+            team_id="rescue-ny-01",
+            disaster_id="disaster-01",
+            destination_latitude=12.9716,
+            destination_longitude=77.5946,
+            hospital_id="unavailable-hospital",
+        )
 
 
 def test_mission_status_is_changed_after_valid_update() -> None:

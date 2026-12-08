@@ -1,6 +1,8 @@
 import re
 from typing import Any, Dict, List, Optional
 
+from ai.retrieval_service.explainability import page_reference
+
 # Rule-language markers used to distill *verbatim* SOP clauses from documents.
 # Sentences that do not contain one of these markers are NOT surfaced as "SOP rules"
 # -- this enforces the "don't claim the SOP says X unless the document says X" invariant.
@@ -32,6 +34,7 @@ class ReasoningEngine:
             source: Optional[str],
             page: Optional[int],
             clause: Optional[str],
+            page_status: str,
         ):
             for sentence in ReasoningEngine._split_sentences(text):
                 low = sentence.lower()
@@ -41,6 +44,7 @@ class ReasoningEngine:
                         "rule": sentence,
                         "source": source,
                         "page": page,
+                        "page_status": page_status,
                         "clause": clause,
                     })
 
@@ -48,20 +52,47 @@ class ReasoningEngine:
             meta = hit.get("metadata", hit.get("payload", {}))
             if not isinstance(meta, dict):
                 meta = {}
+            page, page_status = page_reference(meta)
             _ingest(
                 hit.get("text", ""),
-                meta.get("title") or meta.get("source_file"),
-                meta.get("pages"),
+                (
+                    meta.get("title")
+                    or meta.get("source_file")
+                    or meta.get("filename")
+                    or meta.get("source")
+                ),
+                page,
                 meta.get("clause") or meta.get("section"),
+                page_status,
             )
 
         if not rules and context_str:
             for block in context_str.split("\n\n"):
                 lines = block.split("\n")
-                m = re.search(r"\[Source: (.+?) - Page (\d+)\]", lines[0]) if lines else None
+                m = (
+                    re.match(
+                        r"\[Source: (.+?)(?: - Page (\d+)| - Page unknown \(legacy\))?\]",
+                        lines[0],
+                    )
+                    if lines
+                    else None
+                )
                 source = m.group(1) if m else None
-                page = int(m.group(2)) if m else None
-                _ingest("\n".join(lines[1:]), source, page, None)
+                page = int(m.group(2)) if m and m.group(2) else None
+                page_status = (
+                    "known"
+                    if page is not None
+                    else "legacy_page_unknown"
+                    if m and "Page unknown (legacy)" in lines[0]
+                    else "document_only"
+                )
+                _ingest(
+                    "\n".join(lines[1:]),
+                    source,
+                    page,
+                    None,
+                    page_status,
+                )
 
         return rules
 
@@ -93,8 +124,13 @@ class ReasoningEngine:
             if not isinstance(meta, dict):
                 meta = {}
             src = meta.get("title") or meta.get("source_file")
-            page = meta.get("pages")
-            key = (src, page)
+            page, _ = page_reference(meta)
+            record_id = meta.get("chunk_id") or h.get("id")
+            key = (
+                meta.get("document_id") or src,
+                record_id if isinstance(record_id, str) else h.get("text"),
+                page,
+            )
             if key not in seen_keys:
                 seen_keys.add(key)
                 selected_hits.append(h)
@@ -113,20 +149,49 @@ class ReasoningEngine:
             if not isinstance(meta, dict):
                 meta = {}
             paragraph = hit["text"]
+            page, page_status = page_reference(meta)
             score = hit.get("score")
             conf = (
                 int(min(95, max(30, score * 100 * 1.1)))
                 if isinstance(score, (int, float))
                 else None
             )
-            evidence_list.append({
-                "source": meta.get("title") or meta.get("source_file"),
-                "page": meta.get("pages"),
+            evidence = {
+                "source": (
+                    meta.get("title")
+                    or meta.get("source_file")
+                    or meta.get("filename")
+                    or meta.get("source")
+                ),
+                "page": page,
+                "page_number": page,
+                "page_status": page_status,
                 "section": meta.get("section"),
                 "paragraph": paragraph,
                 "highlight": paragraph[:80] + "...",
                 "confidence": conf,
-            })
+            }
+            for key in ("document_id", "chunk_id"):
+                value = meta.get(key)
+                if isinstance(value, str) and value.strip():
+                    evidence[key] = value
+            if "chunk_id" not in evidence:
+                record_id = hit.get("id")
+                if isinstance(record_id, str) and record_id.strip():
+                    evidence["chunk_id"] = record_id
+            for key in ("start_char", "end_char", "chunk_index"):
+                value = meta.get(key)
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    evidence[key] = value
+            for key in (
+                "embedding_provider",
+                "embedding_model",
+                "embedding_dimension",
+            ):
+                value = meta.get(key)
+                if isinstance(value, (str, int)) and not isinstance(value, bool):
+                    evidence[key] = value
+            evidence_list.append(evidence)
         return evidence_list
 
     @staticmethod

@@ -57,7 +57,7 @@ def allocate_resource(request: AllocationRequest) -> AllocationRecommendation:
             status_code=status.HTTP_404_NOT_FOUND,
             detail={
                 "error": "No suitable rescue team exists for the requested disaster.",
-                "message": str(exc),
+                "message": "No suitable rescue team is available for the request.",
             },
         ) from exc
     except NoSuitableHospitalError as exc:
@@ -65,7 +65,7 @@ def allocate_resource(request: AllocationRequest) -> AllocationRecommendation:
             status_code=status.HTTP_404_NOT_FOUND,
             detail={
                 "error": "No suitable hospital exists for the requested coordinates.",
-                "message": str(exc),
+                "message": "No suitable hospital is available for the requested location.",
             },
         ) from exc
     except NoSuitableEmergencyResourceError as exc:
@@ -73,7 +73,7 @@ def allocate_resource(request: AllocationRequest) -> AllocationRecommendation:
             status_code=status.HTTP_404_NOT_FOUND,
             detail={
                 "error": "No suitable emergency resource exists for the request.",
-                "message": str(exc),
+                "message": "No suitable emergency resource is available.",
             },
         ) from exc
 
@@ -104,12 +104,27 @@ def recommend_resources_for_mission_endpoint(
     try:
         return recommend_resources_for_mission(request)
     except NoSuitableEmergencyResourceError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No suitable emergency resource can satisfy the requested quantity.",
+        ) from exc
     except ValueError as exc:
         message = str(exc)
         if "does not exist" in message:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=message) from exc
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message) from exc
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The requested mission does not exist.",
+            ) from exc
+        if "Invalid mission status transition" in message:
+            detail = "Invalid mission status transition."
+        elif "Cannot recommend resources for" in message:
+            detail = "Cannot recommend resources for a terminal mission."
+        else:
+            detail = "Resource recommendation could not be completed."
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=detail,
+        ) from exc
 
 
 @router.post(
@@ -139,5 +154,15 @@ def assess_resource_readiness_for_mission_endpoint(
     except ValueError as exc:
         message = str(exc)
         if "does not exist" in message:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=message) from exc
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message) from exc
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The requested mission does not exist.",
+            ) from exc
+        if "Cannot assess resource readiness for" in message:
+            detail = "Cannot assess resource readiness for a terminal mission."
+        else:
+            detail = "Mission resource readiness could not be assessed."
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=detail,
+        ) from exc

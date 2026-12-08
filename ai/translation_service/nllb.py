@@ -81,12 +81,16 @@ class NLLBTranslator:
         }
 
     def translate(self, text: str, target_lang: str) -> str:
+        translated_text, _provider = self.translate_with_status(text, target_lang)
+        return translated_text
+
+    def translate_with_status(self, text: str, target_lang: str) -> tuple[str, str]:
         """
-        Translates text into target language (hi, mr, es).
+        Apply the local phrase dictionary and report when no machine translation ran.
         """
         target = target_lang.lower()
         if target == "en" or target not in self.dictionary:
-            return text
+            return text, "identity_passthrough"
             
         translated_text = text
         lang_dict = self.dictionary[target]
@@ -100,13 +104,13 @@ class NLLBTranslator:
             
         # If it's a fallback translation, add a footer indicating dictionary translation
         if target == "hi" and translated_text == text:
-            return f"[अनुवादित] {text} (अनुवाद उपलब्ध नहीं है)"
+            return f"[अनुवादित] {text} (अनुवाद उपलब्ध नहीं है)", "dictionary_fallback_untranslated"
         elif target == "mr" and translated_text == text:
-            return f"[भाषांतरित] {text} (भाषांतर उपलब्ध नाही)"
+            return f"[भाषांतरित] {text} (भाषांतर उपलब्ध नाही)", "dictionary_fallback_untranslated"
         elif target == "es" and translated_text == text:
-            return f"[Traducido] {text} (Traducción no disponible)"
+            return f"[Traducido] {text} (Traducción no disponible)", "dictionary_fallback_untranslated"
             
-        return translated_text
+        return translated_text, "dictionary_substitution_fallback"
         
 # Import re inside translation module to avoid scoping issues
 import re

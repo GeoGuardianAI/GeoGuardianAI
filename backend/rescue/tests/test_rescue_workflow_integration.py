@@ -11,6 +11,9 @@ def _run_isolated_scenario(database_path: Path, scenario: str) -> None:
     project_root = Path(__file__).resolve().parents[3]
     environment = os.environ.copy()
     environment["GEOGUARDIAN_DATABASE_PATH"] = str(database_path)
+    environment["GEOGUARDIAN_DETECTION_DATABASE_PATH"] = str(
+        database_path.with_name(f"{database_path.stem}-detections.sqlite3")
+    )
     result = subprocess.run(
         [sys.executable, "-c", textwrap.dedent(scenario)],
         cwd=project_root,
@@ -197,7 +200,188 @@ def test_confirmed_detection_to_completed_mission_workflow(tmp_path: Path) -> No
     )
 
 
-def test_cancelled_mission_cancels_allocation_without_restoring_inventory(
+def test_analyzed_detection_to_confirmed_mission_with_evidence_and_history(
+    tmp_path: Path,
+) -> None:
+    _run_isolated_scenario(
+        tmp_path / "analyzed-detection-workflow.sqlite3",
+        """
+        from pathlib import Path
+        from unittest.mock import patch
+
+        import numpy as np
+        from fastapi.testclient import TestClient
+
+        from backend.rescue.integrations.member1_detection.models.schemas import (
+            DetectedObject,
+        )
+        from backend.rescue.integrations.member1_detection.routes import detection
+        from backend.rescue.main import app
+        from backend.rescue.services import detection_integration_service
+
+        with TestClient(app) as client:
+            asset_path = Path(__import__("os").environ["GEOGUARDIAN_DETECTION_DATABASE_PATH"]).with_suffix(".png")
+            asset_path.write_bytes(b"test image bytes")
+            app.state.uploads["p1-detection-asset"] = str(asset_path)
+            with (
+                patch.object(
+                    detection.RasterService,
+                    "read",
+                    return_value=np.zeros((8, 8, 3), dtype=np.uint8),
+                ),
+                patch.object(
+                    detection.RasterService,
+                    "preprocess",
+                    side_effect=lambda image: image,
+                ),
+                patch.object(
+                    detection.yolo_service,
+                    "detect",
+                    return_value=[
+                        DetectedObject(
+                            class_name="flood",
+                            confidence=0.92,
+                            bbox={"x1": 1, "y1": 2, "x2": 7, "y2": 8},
+                        )
+                    ],
+                ),
+            ):
+                analyzed = client.post(
+                    "/detect",
+                    json={
+                        "asset_id": "p1-detection-asset",
+                        "coordinates": {"lat": 12.9716, "lng": 77.5946},
+                    },
+                )
+            assert analyzed.status_code == 200, analyzed.text
+            incident = analyzed.json()
+            assert incident["disaster"] == "Flood"
+            assert incident["confidence"] == 0.92
+            assert incident["detected_objects"][0]["class"] == "flood"
+
+            detection_adapter = {
+                "detection_id": incident["incident_id"],
+                "disaster_id": "operator-confirmed-flood-001",
+                "disaster_type": incident["disaster"],
+                "latitude": incident["coordinates"]["lat"],
+                "longitude": incident["coordinates"]["lng"],
+                "severity": 4,
+                "confidence": incident["confidence"],
+                "evidence": [
+                    {
+                        "class_name": item["class"],
+                        "confidence": item["confidence"],
+                        "bbox": item["bbox"],
+                        "track_id": item["track_id"],
+                    }
+                    for item in incident["detected_objects"]
+                ],
+            }
+            before = len(client.get("/missions").json())
+            unconfirmed = client.post(
+                "/mission/from-detection",
+                json={
+                    "detection": detection_adapter,
+                    "team_id": "rescue-ny-01",
+                    "confirmed": False,
+                },
+            )
+            assert unconfirmed.status_code == 400
+            assert len(client.get("/missions").json()) == before
+            assert client.get("/detection-mission-links").json() == []
+
+            failed = client.post(
+                "/mission/from-detection",
+                json={
+                    "detection": detection_adapter,
+                    "team_id": "missing-team",
+                    "vehicle_id": "ambulance-blr-01",
+                    "confirmed": True,
+                },
+            )
+            assert failed.status_code == 400
+            assert len(client.get("/missions").json()) == before
+            assert client.get("/detection-mission-links").json() == []
+            assert client.get("/vehicles").json()[0]["status"] == "AVAILABLE"
+
+            created = client.post(
+                "/mission/from-detection",
+                json={
+                    "detection": detection_adapter,
+                    "team_id": "rescue-ny-01",
+                    "priority": "HIGH",
+                    "vehicle_id": "ambulance-blr-01",
+                    "confirmed": True,
+                },
+            )
+            assert created.status_code == 201, created.text
+            mission = created.json()
+            assert mission["disaster_id"] == detection_adapter["disaster_id"]
+            assert mission["destination_latitude"] == incident["coordinates"]["lat"]
+            assert mission["destination_longitude"] == incident["coordinates"]["lng"]
+            assert mission["vehicle_id"] == "ambulance-blr-01"
+            assert client.get("/vehicles").json()[0]["status"] == "ASSIGNED"
+
+            duplicate = client.post(
+                "/mission/from-detection",
+                json={
+                    "detection": detection_adapter,
+                    "team_id": "rescue-la-01",
+                    "confirmed": True,
+                },
+            )
+            assert duplicate.status_code == 409
+            assert len(client.get("/missions").json()) == before + 1
+
+            detection_integration_service._DETECTION_MISSION_LINKS.clear()
+            links = client.get("/detection-mission-links")
+            assert links.status_code == 200
+            linked_detection = links.json()[0]["detection"]
+            assert links.json()[0]["mission_id"] == mission["mission_id"]
+            assert linked_detection["detection_id"] == incident["incident_id"]
+            assert linked_detection["severity"] == 4
+            assert linked_detection["evidence"][0]["class"] == "flood"
+
+            resource_id = "resource-food-ny-01"
+            quantity_before = next(
+                resource["available_quantity"]
+                for resource in client.get("/available-resources").json()
+                if resource["resource_id"] == resource_id
+            )
+            allocation = client.post(
+                "/allocate-resource-to-mission",
+                json={
+                    "mission_id": mission["mission_id"],
+                    "resource_id": resource_id,
+                    "quantity": 25,
+                },
+            )
+            assert allocation.status_code == 200, allocation.text
+            assert allocation.json()["status"] == "ALLOCATED"
+
+            for status in ("DEPLOYED", "EN_ROUTE", "ARRIVED", "COMPLETED"):
+                updated = client.patch(
+                    f"/mission/{mission['mission_id']}/status",
+                    json={"status": status},
+                )
+                assert updated.status_code == 200, updated.text
+            assert client.get("/vehicles").json()[0]["status"] == "AVAILABLE"
+            assert client.get("/mission/{}/allocations".format(mission["mission_id"])).json()[0]["status"] == "RELEASED"
+            quantity_after = next(
+                resource["available_quantity"]
+                for resource in client.get("/available-resources").json()
+                if resource["resource_id"] == resource_id
+            )
+            assert quantity_after == quantity_before
+            assert any(
+                item["incident_id"] == incident["incident_id"]
+                for item in client.get("/detections?limit=100").json()
+            )
+        """,
+    )
+
+
+def test_cancelled_mission_cancels_allocation_and_restores_inventory(
     tmp_path: Path,
 ) -> None:
     _run_isolated_scenario(
@@ -257,7 +441,7 @@ def test_cancelled_mission_cancels_allocation_without_restoring_inventory(
             for item in client.get("/available-resources").json()
             if item["resource_id"] == resource_id
         )
-        assert current_quantity == quantity_before - 15
+        assert current_quantity == quantity_before
         history = client.get(f"/mission/{mission_id}/allocations")
         assert history.status_code == 200
         assert history.json()[0]["allocation_id"] == allocation_id
@@ -268,7 +452,7 @@ def test_cancelled_mission_cancels_allocation_without_restoring_inventory(
         assert sum(
             item["event_type"] == "RESOURCE_SETTLED_CANCELLED"
             and item["summary"]["allocation_id"] == allocation_id
-            and item["summary"]["inventory_restored"] is False
+            and item["summary"]["inventory_restored"] is True
             for item in events
         ) == 1
         """,

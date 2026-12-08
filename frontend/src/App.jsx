@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import 'leaflet/dist/leaflet.css'
 import { MapContainer, TileLayer, Marker, Popup, CircleMarker } from 'react-leaflet'
-import TacticalCopilot from './TacticalCopilot'
+import TacticalCopilotPage from './pages/TacticalCopilotPage'
+import { apiUrl } from './apiConfig'
 
 const missionStatusActions = {
   ASSIGNED: [
@@ -42,21 +43,11 @@ const workspaceNavigationItems = [
   { id: 'resources', label: 'Resources', icon: '◈' },
   { id: 'facilities', label: 'Routes & Facilities', icon: '✚' },
   { id: 'analysis', label: 'AI Disaster Analysis', icon: '✦' },
+  { id: 'tactical-copilot', label: 'Tactical Copilot', icon: '✦' },
   { id: 'weather', label: 'Weather Intelligence', icon: '☼' },
   { id: 'historical-analytics', label: 'Historical Analytics', icon: '▤' },
   { id: 'audit', label: 'Audit History', icon: '≡' },
 ]
-
-const operationalDataWorkspaceIds = new Set([
-  'overview',
-  'missions',
-  'resources',
-  'facilities',
-  'analysis',
-  'audit',
-])
-
-const API_BASE_URL = 'http://127.0.0.1:8000'
 
 const weatherCodeLabels = {
   0: 'Clear',
@@ -107,6 +98,11 @@ function hasWeatherValues(record, fields) {
       && (field === 'weather_code'
         ? record[field] === null || (Number.isInteger(record[field]) && Number.isFinite(record[field]))
         : isFiniteWeatherValue(record[field])))
+}
+
+function isHospitalSelectable(hospital) {
+  return hospital.emergency_available
+    && (hospital.available_beds > 0 || hospital.available_icu > 0)
 }
 
 function isWeatherForecastResponse(data) {
@@ -333,7 +329,7 @@ function WeatherIntelligenceWorkspace() {
         latitude: String(latitudeValue),
         longitude: String(longitudeValue),
       })
-      const response = await fetch(`http://127.0.0.1:8000/weather?${query}`)
+      const response = await fetch(apiUrl(`/weather?${query}`))
       let data = null
       try {
         data = await response.json()
@@ -399,7 +395,6 @@ function WeatherIntelligenceWorkspace() {
     <section id="weather" className="page-section weather-intelligence-workspace" aria-labelledby="weather-workspace-title">
       <div className="module-header">
         <div>
-          <span className="eyebrow">MEMBER 4 · WEATHER INTELLIGENCE</span>
           <h1 id="weather-workspace-title">Weather Intelligence</h1>
           <p>Review provider-sourced current conditions and forecasts for an explicit location.</p>
         </div>
@@ -424,10 +419,6 @@ function WeatherIntelligenceWorkspace() {
         {validationError && <p className="weather-form-error" role="alert">{validationError}</p>}
       </section>
 
-      <p className="weather-safety-notice">
-        Weather values are model-based estimates, not direct local sensor measurements. This information is not an official disaster warning or a validated flood or wildfire prediction. It does not create alerts or dispatch missions.
-      </p>
-
       {loading && <p className="weather-loading" role="status">Loading weather from the GeoGuardian service…</p>}
       {requestError && <p className={`weather-request-error weather-request-error-${requestError.kind}`} role="alert">
         <strong>{requestError.kind === 'validation' ? 'Coordinate validation' : requestError.kind === 'upstream' ? 'Weather provider error' : requestError.kind === 'response' ? 'Invalid weather response' : requestError.kind === 'network' ? 'Connection error' : 'Weather request error'}:</strong> {requestError.message}
@@ -442,7 +433,7 @@ function WeatherIntelligenceWorkspace() {
           <section className="panel weather-current-panel" aria-labelledby="weather-current-title">
             <div className="panel-header">
               <div><span className="eyebrow">CURRENT CONDITIONS</span><h2 id="weather-current-title">At {formatWeatherTimestamp(current.valid_time)}</h2></div>
-              <span className={`weather-data-badge ${forecastStale ? 'stale' : ''}`}>{forecastStale ? 'STALE DATA' : 'MODEL ESTIMATE'}</span>
+              <span className={`weather-data-badge ${forecastStale ? 'stale' : ''}`}>{forecastStale ? 'STALE EXTERNAL DATA' : 'OPEN-METEO MODEL ESTIMATE'}</span>
             </div>
             <div className="weather-current-grid">
               <article className="weather-temperature-card">
@@ -625,7 +616,7 @@ function HistoricalAnalyticsWorkspace({ active }) {
     setLoading(true)
     setError('')
     try {
-      const response = await fetch(`${API_BASE_URL}/analytics/historical`)
+      const response = await fetch(apiUrl('/analytics/historical'))
       if (!response.ok) {
         throw new Error(response.status === 503
           ? 'The historical dataset could not be loaded or did not pass validation.'
@@ -669,7 +660,6 @@ function HistoricalAnalyticsWorkspace({ active }) {
     <section id="historical-analytics" className="page-section historical-analytics-workspace" aria-labelledby="historical-analytics-title">
       <div className="module-header historical-module-header">
         <div>
-          <span className="eyebrow">MEMBER 4 · HISTORICAL DISASTER ANALYTICS</span>
           <h1 id="historical-analytics-title">Historical Analytics</h1>
           <p>Source-backed descriptive analysis of INDOFLOODS gauge-event records.</p>
         </div>
@@ -680,10 +670,6 @@ function HistoricalAnalyticsWorkspace({ active }) {
           </button>
         </div>
       </div>
-
-      <p className="historical-safety-notice">
-        Historical analytics are descriptive, not live prediction or early warning. They do not create alerts, missions, or resource assignments. The dataset does not provide affected population, flood extent, or predictive geographic risk.
-      </p>
 
       {loading && <p className="historical-loading" role="status">
         {analytics ? 'Refreshing historical analytics…' : 'Loading historical analytics from the GeoGuardian service…'}
@@ -843,33 +829,34 @@ function ModuleHeader({ moduleId }) {
     'tactical-copilot': ['AI-ASSISTED REVIEW', 'Review an advisory priority suggestion before operator-controlled deployment.'],
   }
   const [eyebrow, description] = headers[moduleId] || ['OPERATIONS', 'Manage emergency response operations.']
-  return <section className="module-header"><div><span className="eyebrow">{eyebrow}</span><h1>{item?.label}</h1><p>{description}</p></div><span className="module-status"><i className="pulse-dot" /> ACTIVE WORKSPACE</span></section>
+  return <section className="module-header"><div><span className="eyebrow">{eyebrow}</span><h1>{item?.label}</h1><p>{description}</p></div><span className="module-status status-unverified">LOCAL VIEW · NO HEALTH CHECK</span></section>
 }
 
-function MetricCard({ label, value, detail, icon, tone }) {
-  return <article className="metric-card"><div className={`metric-icon ${tone}`}><Icon>{icon}</Icon></div><div className="metric-copy"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div><span className="metric-trend">↗</span></article>
+function MetricCard({ label, value, icon, tone }) {
+  return <article className="metric-card"><div className={`metric-icon ${tone}`}><Icon>{icon}</Icon></div><div className="metric-copy"><span>{label}</span><strong>{value}</strong></div><span className="metric-trend">↗</span></article>
 }
 
-function MissionStatusPanel({ ranking, loading, error, updatingId, operationInProgress, feedback, onRefresh, onStatusChange, onNavigate, limit, readOnly = false }) {
+function MissionStatusPanel({ ranking, detectionMissionLinks = [], loading, error, updatingId, operationInProgress, feedback, onRefresh, onStatusChange, onNavigate, limit, readOnly = false }) {
   const rankedMissions = ranking?.missions || []
   const visibleMissions = limit ? rankedMissions.slice(0, limit) : rankedMissions
   return <section className="panel missions-panel" aria-labelledby="active-missions-title">
     <div className="panel-header"><div><span className="eyebrow">MISSION CONTROL</span><h2 id="active-missions-title">Ranked Missions</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh ranking'}</button></div>
     {feedback && <span className={`inventory-feedback inventory-feedback-${feedback.type}`} role={feedback.type === 'error' ? 'alert' : 'status'}>{feedback.message}</span>}
-    <p className="recommendation-copy">{ranking?.risk_data_available ? 'Integrated disaster risk scores rank first; assigned priority is a separate mission field.' : 'Disaster risk is unassessed: ranking uses assigned priority, status, mission age, then mission ID. Assigned priority is shown separately.'}</p>
-    {ranking?.missing_risk_disaster_ids?.length > 0 && <span className="muted ranking-risk-gap">Risk unavailable for: {ranking.missing_risk_disaster_ids.join(', ')}</span>}
+    {ranking?.risk_data_available && <p className="recommendation-copy">Integrated disaster risk scores rank first; assigned priority is a separate mission field.</p>}
     <div className="mission-list">{loading && <span className="muted">Loading ranked missions...</span>}{error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}{!loading && !error && rankedMissions.length === 0 && <span className="muted">No missions found.</span>}{!loading && !error && visibleMissions.map((entry) => {
       const mission = entry.mission
       const priority = mission.priority || 'MEDIUM'
       const tone = priority.toLowerCase()
       const actions = missionStatusActions[mission.status] || []
       const isUpdating = updatingId === mission.mission_id
+      const detectionLink = detectionMissionLinks.find((link) => link.mission_id === mission.mission_id)
       return <article className="mission-row" key={mission.mission_id}>
         <div className={`priority-line ${tone}`} />
         <div className="mission-main">
           <div className="row-heading"><strong>{mission.mission_id}</strong><span className="mission-rank-badge">RANK #{entry.rank}</span><span className={`badge ${tone}`}>ASSIGNED PRIORITY: {priority}</span></div>
           <span className="muted">Disaster {mission.disaster_id} · {mission.status}</span>
           <span className="muted">Team {mission.team_id} · Destination {mission.destination_latitude}, {mission.destination_longitude}</span>
+          {detectionLink && <span className="muted">Source detection {detectionLink.detection.detection_id} · {detectionLink.detection.disaster_type} · severity {detectionLink.detection.severity ?? 'not supplied by operator'}</span>}
           {entry.disaster_risk_score !== null && <span className="mission-risk-score">DISASTER RISK SCORE: {entry.disaster_risk_score}/100</span>}
         </div>
         {isUpdating ? <span className="muted" role="status">Updating...</span> : readOnly ? <button className="text-button" type="button" onClick={() => onNavigate('missions')}>Manage mission →</button> : actions.map((action) => <button className="text-button" type="button" onClick={() => onStatusChange(mission.mission_id, action.status)} disabled={Boolean(updatingId) || operationInProgress} key={action.status}>{action.label}</button>)}
@@ -983,7 +970,7 @@ function NearestHospital({ latitude, longitude, onLatitudeChange, onLongitudeCha
   return (
     <section className="panel nearest-hospital-panel" aria-labelledby="nearest-hospital-title">
       <div className="panel-header"><div><span className="eyebrow">MEDICAL DISPATCH</span><h2 id="nearest-hospital-title">Nearest Hospital</h2></div><span className="recommendation-status">{result ? 'Hospital located' : 'Ready to search'}</span></div>
-      <p className="recommendation-copy">Locate the closest hospital to a disaster or response location.</p>
+      <p className="recommendation-copy">Locate the closest hospital marked emergency-available with remaining bed or ICU capacity in the demo registry.</p>
       <form className="nearest-hospital-controls" onSubmit={(event) => { event.preventDefault(); onFind() }}>
         <label htmlFor="nearest-hospital-latitude">Verified latitude<input id="nearest-hospital-latitude" type="number" step="any" min="-90" max="90" value={latitude} required onChange={(event) => onLatitudeChange(event.target.value)} /></label>
         <label htmlFor="nearest-hospital-longitude">Verified longitude<input id="nearest-hospital-longitude" type="number" step="any" min="-180" max="180" value={longitude} required onChange={(event) => onLongitudeChange(event.target.value)} /></label>
@@ -991,7 +978,7 @@ function NearestHospital({ latitude, longitude, onLatitudeChange, onLongitudeCha
       </form>
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
       {loading && <span className="muted">Searching the medical network...</span>}
-      {result && !loading && !error && <div className="nearest-hospital-result"><div className="nearest-hospital-heading"><div className="facility-icon"><Icon>✚</Icon></div><div><strong>{result.name}</strong><span>{distanceInKilometers.toFixed(1)} km from disaster location</span></div></div><div className="hospital-detail-grid">{Object.entries(result).map(([field, value]) => <div key={field}><small>{field.replaceAll('_', ' ')}</small><strong>{typeof value === 'boolean' ? (value ? 'Available' : 'Unavailable') : String(value)}</strong></div>)}</div></div>}
+      {result && !loading && !error && <div className="nearest-hospital-result"><div className="nearest-hospital-heading"><div className="facility-icon"><Icon>✚</Icon></div><div><strong>{result.name}</strong><span>{distanceInKilometers.toFixed(1)} km estimated straight-line distance</span></div></div><div className="hospital-detail-grid">{Object.entries(result).map(([field, value]) => <div key={field}><small>{field.replaceAll('_', ' ')}</small><strong>{typeof value === 'boolean' ? (value ? 'Available' : 'Unavailable') : String(value)}</strong></div>)}</div><span className="muted">Seeded demo record; hospital association does not reserve beds.</span></div>}
       {!loading && !error && !result && <span className="muted">Enter a location to locate the nearest hospital.</span>}
     </section>
   )
@@ -1036,10 +1023,7 @@ function ObjectDetectionPanel({ assetId, latitude, longitude, location, onLatitu
     <section className="panel object-detection-panel" aria-labelledby="object-detection-title">
       <div className="panel-header"><div><span className="eyebrow">YOLO OBJECT DETECTION</span><h2 id="object-detection-title">Detect objects in uploaded image</h2></div></div>
       {modelUnavailable && <p className="detection-model-warning" role="alert">The object-detection model is unavailable. Check the backend YOLO model configuration and try again. Image classification is a separate workflow and is not a substitute for object detection.</p>}
-      <p className="recommendation-copy">This panel returns generic object detections from the uploaded image. Image-level classification is separate and appears in the upload workflow above.</p>
-      {assetId
-        ? <p className="recommendation-copy">Using the uploaded image asset <strong>{assetId}</strong>.</p>
-        : <p className="muted">Upload an image above before requesting object detection.</p>}
+      {assetId && <p className="recommendation-copy">Using the uploaded image asset <strong>{assetId}</strong>.</p>}
       <form className="object-detection-controls" onSubmit={(event) => { event.preventDefault(); onDetect() }}>
         <label htmlFor="detection-incident-latitude">Incident latitude (optional)<input id="detection-incident-latitude" type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => onLatitudeChange(event.target.value)} placeholder="-90 to 90" /></label>
         <label htmlFor="detection-incident-longitude">Incident longitude (optional)<input id="detection-incident-longitude" type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => onLongitudeChange(event.target.value)} placeholder="-180 to 180" /></label>
@@ -1051,7 +1035,7 @@ function ObjectDetectionPanel({ assetId, latitude, longitude, location, onLatitu
   )
 }
 
-function DetectionIncidentDetails({ incident, coordinatesSupplied, onPrepareMission, disasterId, onDisasterIdChange }) {
+function DetectionIncidentDetails({ incident, coordinatesSupplied, onPrepareMission, disasterId, onDisasterIdChange, confirmedDisasterType, onConfirmedDisasterTypeChange, severity, onSeverityChange, existingMissionId }) {
   const display = (value) => value === undefined || value === null
     ? 'Not returned'
     : Array.isArray(value) ? value.length ? value.join(', ') : 'None returned' : String(value)
@@ -1070,7 +1054,8 @@ function DetectionIncidentDetails({ incident, coordinatesSupplied, onPrepareMiss
       <div className="detection-result-grid">
         <div><small>INCIDENT ID</small><strong>{display(incident.incident_id)}</strong></div>
         <div className={unclassified ? 'detection-unclassified-result' : ''}><small>{unclassified ? 'INFORMATION ONLY · NOT A CONFIRMED DISASTER' : 'DISASTER'}</small><strong>{display(incident.disaster)}</strong></div>
-        <div><small>CONFIDENCE</small><strong>{Number.isFinite(incident.confidence) ? `${(incident.confidence * 100).toFixed(2)}%` : 'Not returned'}</strong></div>
+        <div><small>MODEL CONFIDENCE</small><strong>{Number.isFinite(incident.confidence) ? `${(incident.confidence * 100).toFixed(2)}%` : 'Not returned'}</strong></div>
+        <div><small>SEVERITY</small><strong>Not provided by detector</strong></div>
         <div><small>AFFECTED AREA (SQ KM)</small><strong>{display(incident.affected_area_sqkm)}</strong></div>
         <div><small>DAMAGED BUILDINGS</small><strong>{display(incident.damaged_buildings)}</strong></div>
         <div><small>DAMAGED ROADS</small><strong>{display(incident.damaged_roads)}</strong></div>
@@ -1093,7 +1078,7 @@ function DetectionIncidentDetails({ incident, coordinatesSupplied, onPrepareMiss
             const className = object.class ?? object.class_name
             return <article className="detected-object-row" key={`${className || 'object'}-${index}`}>
               <strong>{display(className)}</strong>
-              <span>Confidence: {Number.isFinite(object.confidence) ? `${(object.confidence * 100).toFixed(2)}%` : 'Not returned'}</span>
+              <span>Model confidence (not accuracy): {Number.isFinite(object.confidence) ? `${(object.confidence * 100).toFixed(2)}%` : 'Not returned'}</span>
               <span>Bounding box: {object.bbox
                 ? `x1 ${formatCoordinate(object.bbox.x1)}, y1 ${formatCoordinate(object.bbox.y1)}, x2 ${formatCoordinate(object.bbox.x2)}, y2 ${formatCoordinate(object.bbox.y2)}`
                 : 'Not returned'}</span>
@@ -1102,20 +1087,31 @@ function DetectionIncidentDetails({ incident, coordinatesSupplied, onPrepareMiss
           })
           : <p className="muted">No detected objects were returned.</p>}
       </div>
-      {onPrepareMission && <div className="detection-mission-handoff">
+      {onPrepareMission && existingMissionId && <span className="inventory-feedback inventory-feedback-success" role="status">This detection is already linked to mission {existingMissionId}.</span>}
+      {onPrepareMission && !existingMissionId && <div className="detection-mission-handoff">
         <label htmlFor="detection-verified-disaster-id">Verified disaster ID (required for mission handoff)
           <input id="detection-verified-disaster-id" value={disasterId} maxLength={160} onChange={(event) => onDisasterIdChange(event.target.value)} placeholder="Enter an existing, verified disaster ID" />
         </label>
+        <label htmlFor="detection-confirmed-type">Operator-confirmed disaster type
+          <input id="detection-confirmed-type" value={confirmedDisasterType} maxLength={160} onChange={(event) => onConfirmedDisasterTypeChange(event.target.value)} placeholder="Verify or correct the model's label" />
+          <small className="muted">The detector's label is a model prediction, not a confirmed incident.</small>
+        </label>
+        <label htmlFor="detection-assessed-severity">Operator-assessed severity (1–5)
+          <select id="detection-assessed-severity" value={severity} onChange={(event) => onSeverityChange(event.target.value)}>
+            <option value="">Select after review</option>
+            {[1, 2, 3, 4, 5].map((value) => <option value={value} key={value}>{value}</option>)}
+          </select>
+        </label>
         {!hasValidOperatorCoordinates && <span className="muted">Enter valid, operator-supplied latitude and longitude (not the placeholder 0, 0) before preparing a mission handoff.</span>}
-        <button className="inventory-allocation-button" type="button" onClick={onPrepareMission} disabled={!hasValidOperatorCoordinates || !disasterId.trim()}>
-          Prepare mission handoff
+        <button className="inventory-allocation-button" type="button" onClick={onPrepareMission} disabled={!hasValidOperatorCoordinates || !disasterId.trim() || !confirmedDisasterType.trim() || !severity}>
+          Review and prepare mission
         </button>
       </div>}
     </div>
   )
 }
 
-function DetectionHistoryPanel({ incidents, loading, error, onRefresh }) {
+function DetectionHistoryPanel({ incidents, missionLinks, missionLinksLoading, missionLinksError, loading, error, onRefresh }) {
   return (
     <section className="panel detection-history-panel" aria-labelledby="detection-history-title">
       <div className="panel-header"><div><span className="eyebrow">PERSISTED DETECTIONS</span><h2 id="detection-history-title">Detection History</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Refreshing...' : 'Refresh history'}</button></div>
@@ -1123,12 +1119,13 @@ function DetectionHistoryPanel({ incidents, loading, error, onRefresh }) {
       {loading && <span className="muted" role="status">Loading detection history...</span>}
       {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
       {!loading && !error && incidents.length === 0 && <span className="muted">No persisted detections found.</span>}
-      {!loading && !error && incidents.length > 0 && <div className="detection-history-list">{incidents.map((incident) => (
-        <details className="detection-history-entry" key={incident.incident_id}>
-          <summary><strong>{incident.incident_id}</strong><span>{incident.disaster}</span><span>{incident.timestamp}</span></summary>
+      {!loading && !error && incidents.length > 0 && <div className="detection-history-list">{incidents.map((incident) => {
+        const missionLink = missionLinks.find((link) => link.detection?.detection_id === incident.incident_id)
+        return <details className="detection-history-entry" key={incident.incident_id}>
+          <summary><strong>{incident.incident_id}</strong><span>{incident.disaster}</span><span>{missionLinksError ? 'Mission link status unavailable' : missionLinksLoading ? 'Checking mission link...' : missionLink ? `Mission ${missionLink.mission_id}` : 'No mission linked'}</span><span>{incident.timestamp}</span></summary>
           <DetectionIncidentDetails incident={incident} coordinatesSupplied={null} />
         </details>
-      ))}</div>}
+      })}</div>}
     </section>
   )
 }
@@ -1151,7 +1148,7 @@ function DetectionHeatmapPanel({ features, loading, error, onRefresh }) {
   return (
     <section className="panel detection-heatmap-panel" aria-labelledby="detection-heatmap-title">
       <div className="panel-header"><div><span className="eyebrow">DETECTION GEOJSON</span><h2 id="detection-heatmap-title">Detection Location Map</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh map'}</button></div>
-      <p className="recommendation-copy">The backend returns a GeoJSON FeatureCollection of Point markers (incident ID, confidence as risk, disaster label, and timestamp). These are individual locations, not a density heatmap; only returned valid, non-placeholder coordinates are shown.</p>
+      <p className="recommendation-copy">The backend returns individual detection points, not a density heatmap. Marker values are model confidence, not risk or accuracy; only returned valid, non-placeholder coordinates are shown.</p>
       {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
       {loading && <span className="muted" role="status">Loading detection locations...</span>}
       {!loading && !error && mappedFeatures.length === 0 && <span className="muted">No detection locations with valid, non-placeholder coordinates are available to map. Coordinates are not inferred from image content, your location, or a location label.</span>}
@@ -1161,10 +1158,10 @@ function DetectionHeatmapPanel({ features, loading, error, onRefresh }) {
           {mappedFeatures.map((feature, index) => {
             const [longitude, latitude] = feature.geometry.coordinates
             const properties = feature.properties || {}
-            const risk = Number(properties.risk)
-            const color = Number.isFinite(risk) && risk >= 0.7 ? '#b94a4a' : Number.isFinite(risk) && risk >= 0.4 ? '#926311' : '#167f7b'
+            const confidence = Number(properties.confidence ?? properties.risk)
+            const color = Number.isFinite(confidence) && confidence >= 0.7 ? '#b94a4a' : Number.isFinite(confidence) && confidence >= 0.4 ? '#926311' : '#167f7b'
             return <CircleMarker key={`${properties.incident_id || 'detection'}-${index}`} center={[latitude, longitude]} radius={7} pathOptions={{ color, fillColor: color, fillOpacity: 0.75 }}>
-              <Popup><strong>{properties.incident_id || 'Detection'}</strong><div>{properties.disaster || 'Disaster not returned'}</div><div>Confidence/risk: {properties.risk ?? 'Not returned'}</div><div>{properties.timestamp || 'Timestamp not returned'}</div></Popup>
+              <Popup><strong>{properties.incident_id || 'Detection'}</strong><div>{properties.disaster || 'Disaster not returned'}</div><div>Model confidence (not accuracy): {properties.confidence ?? properties.risk ?? 'Not returned'}</div><div>{properties.timestamp || 'Timestamp not returned'}</div></Popup>
             </CircleMarker>
           })}
         </MapContainer>
@@ -1240,10 +1237,10 @@ function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTea
     <section className="panel team-deployment-panel" aria-labelledby="team-deployment-title">
       <div className="panel-header"><div><span className="eyebrow">MISSION ASSIGNMENT</span><h2 id="team-deployment-title">Team Deployment</h2></div><span className="recommendation-status">{selectedTeam ? `${selectedTeam.team_id} selected` : 'Select a team'}</span></div>
       <section className="detection-handoff" aria-labelledby="detection-handoff-title">
-        <span className="eyebrow">DETECTION ADAPTER</span>
-        <h3 id="detection-handoff-title">Prepare from a detection result</h3>
-        <p className="muted">Paste a result using the documented adapter JSON shape. Validation only prefills this form; it does not create a mission or deploy resources.</p>
-        <label htmlFor="detection-adapter-json">Detection result JSON<textarea id="detection-adapter-json" rows="5" value={detectionJson} onChange={(event) => onDetectionJsonChange(event.target.value)} placeholder="Paste a real detection result with operator-verified numeric coordinates." /></label>
+        <span className="eyebrow">DETECTION REVIEW</span>
+        <h3 id="detection-handoff-title">Review a detection before mission creation</h3>
+        <p className="muted">The analysis workspace can prepare this handoff from a persisted detection. Review the adapter details below; no mission is created until you explicitly confirm.</p>
+        <label htmlFor="detection-adapter-json">Detection handoff details<textarea id="detection-adapter-json" rows="5" value={detectionJson} onChange={(event) => onDetectionJsonChange(event.target.value)} placeholder="Prepare this from a detection result or enter a validated upstream adapter." /></label>
         <div className="detection-handoff-actions">
           <button className="inventory-allocation-button" type="button" onClick={onValidateDetection} disabled={!detectionJson.trim() || loading}>Validate and prefill</button>
           {detectionPreview && <button className="text-button" type="button" onClick={onClearDetection} disabled={loading}>Clear detection</button>}
@@ -1254,13 +1251,18 @@ function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTea
           <div className="deployment-result-grid">
             <div><small>DETECTION ID</small><strong>{detectionPreview.detection_id}</strong></div>
             <div><small>DISASTER ID</small><strong>{detectionPreview.disaster_id}</strong></div>
-            <div><small>TYPE</small><strong>{detectionPreview.disaster_type}</strong></div>
+            <div><small>OPERATOR-CONFIRMED TYPE</small><strong>{detectionPreview.disaster_type}</strong></div>
             <div><small>DETECTED LOCATION</small><strong>{detectionPreview.latitude}, {detectionPreview.longitude}</strong></div>
-            {detectionPreview.severity !== undefined && <div><small>SEVERITY</small><strong>{detectionPreview.severity}/5</strong></div>}
+            {detectionPreview.severity !== undefined && <div><small>OPERATOR-ASSESSED SEVERITY</small><strong>{detectionPreview.severity}/5</strong></div>}
             {detectionPreview.confidence !== undefined && <div><small>CONFIDENCE</small><strong>{detectionPreview.confidence}</strong></div>}
             {detectionPreview.affected_population !== undefined && <div><small>AFFECTED POPULATION</small><strong>{detectionPreview.affected_population}</strong></div>}
           </div>
-          <label className="detection-confirmation"><input type="checkbox" checked={detectionConfirmed} onChange={(event) => onDetectionConfirmationChange(event.target.checked)} disabled={loading} /> I reviewed this detection and authorize creating one assigned mission for it.</label>
+          <strong>Model evidence</strong>
+          {detectionPreview.evidence?.length
+            ? <ul className="historical-limitations-list">{detectionPreview.evidence.map((item, index) => <li key={`${item.class_name}-${index}`}>{item.class_name} · model confidence (not accuracy) {Number(item.confidence).toFixed(4)}{item.track_id !== undefined && item.track_id !== null ? ` · track ${item.track_id}` : ''}</li>)}</ul>
+            : <span className="muted">No object evidence was returned.</span>}
+          <p className="detection-advisory-note" role="note">Confidence and object evidence are model output. Severity is supplied by the operator. Neither confirms a real-world disaster by itself.</p>
+          <label className="detection-confirmation"><input type="checkbox" checked={detectionConfirmed} onChange={(event) => onDetectionConfirmationChange(event.target.checked)} disabled={loading} /> I reviewed the detection, evidence, coordinates, and operator-assessed severity, and authorize creating one assigned mission.</label>
         </div>}
       </section>
       {aiHandoffNotice && <div className="ai-handoff-notice" role="status">
@@ -1274,8 +1276,14 @@ function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTea
         <label htmlFor="deployment-latitude">Destination latitude<input id="deployment-latitude" type="number" step="any" min="-90" max="90" value={form.destinationLatitude} onChange={(event) => onFormChange('destinationLatitude', event.target.value)} readOnly={Boolean(detectionPreview)} required /></label>
         <label htmlFor="deployment-longitude">Destination longitude<input id="deployment-longitude" type="number" step="any" min="-180" max="180" value={form.destinationLongitude} onChange={(event) => onFormChange('destinationLongitude', event.target.value)} readOnly={Boolean(detectionPreview)} required /></label>
         <label htmlFor="deployment-priority">Priority<select id="deployment-priority" value={form.priority} onChange={(event) => onFormChange('priority', event.target.value)}>{missionPriorities.map((priority) => <option value={priority} key={priority}>{priority}</option>)}</select></label>
-        <label htmlFor="deployment-hospital">Hospital (optional)<select id="deployment-hospital" value={form.hospitalId} onChange={(event) => onFormChange('hospitalId', event.target.value)}><option value="">None</option>{hospitals.map((hospital) => <option value={hospital.hospital_id} key={hospital.hospital_id}>{hospital.hospital_id} · {hospital.name}</option>)}</select></label>
-        <label htmlFor="deployment-vehicle">Vehicle (optional)<select id="deployment-vehicle" value={form.vehicleId} onChange={(event) => onFormChange('vehicleId', event.target.value)}><option value="">None</option>{vehicles.map((vehicle) => <option value={vehicle.vehicle_id} key={vehicle.vehicle_id}>{vehicle.vehicle_id} · {vehicle.name || vehicle.registration_number || vehicle.vehicle_id}</option>)}</select></label>
+        <label htmlFor="deployment-hospital">Hospital association (optional)<select id="deployment-hospital" value={form.hospitalId} onChange={(event) => onFormChange('hospitalId', event.target.value)}><option value="">None</option>{hospitals.map((hospital) => {
+          const selectable = isHospitalSelectable(hospital)
+          return <option value={hospital.hospital_id} key={hospital.hospital_id} disabled={!selectable}>{hospital.hospital_id} · {hospital.name} · {selectable ? `${hospital.available_beds} beds / ${hospital.available_icu} ICU available` : 'Unavailable or at capacity'}</option>
+        })}</select><small className="muted">Only eligible demo records can be selected. This association does not reserve beds.</small></label>
+        <label htmlFor="deployment-vehicle">Vehicle (optional)<select id="deployment-vehicle" value={form.vehicleId} onChange={(event) => onFormChange('vehicleId', event.target.value)}><option value="">None</option>{vehicles.map((vehicle) => {
+          const eligible = vehicle.status === 'AVAILABLE' && !vehicle.assigned_mission_id && !vehicle.current_mission_id
+          return <option value={vehicle.vehicle_id} key={vehicle.vehicle_id} disabled={!eligible}>{vehicle.vehicle_id} · {vehicle.name || vehicle.registration_number || vehicle.vehicle_id} · {eligible ? 'Available' : vehicle.status}</option>
+        })}</select></label>
         <button className="inventory-allocation-button" type="submit" disabled={loading || !selectedTeamId || (Boolean(detectionPreview) && !detectionConfirmed)}>{loading ? 'Creating mission...' : detectionPreview ? 'Confirm and create mission' : 'Deploy team'}</button>
       </form>
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
@@ -1287,17 +1295,19 @@ function TeamDeploymentPanel({ teams, missions, hospitals, vehicles, selectedTea
   )
 }
 
-function MissionOperationsDetails({ mission, selectedTeam, hospitals, vehicles, routeResult, allocations, missionAllocationsLoading, missionAllocationsError, onStatusChange, missionUpdatingId, statusFeedback, onRelease, onCancel, releasingId, cancellingId }) {
+function MissionOperationsDetails({ mission, selectedTeam, hospitals, vehicles, detectionLink, detectionLinksLoading, detectionLinksError, routeResult, allocations, missionAllocationsLoading, missionAllocationsError, onStatusChange, missionUpdatingId, statusFeedback, onRelease, onCancel, releasingId, cancellingId }) {
   if (!mission) return null
   const actions = missionStatusActions[mission.status] || []
   const hospital = hospitals.find((item) => item.hospital_id === mission.hospital_id)
   const vehicle = vehicles.find((item) => item.vehicle_id === mission.vehicle_id)
+  const sourceDetection = detectionLink?.detection
   return <section className="mission-operations-details">
     <div className="mission-result-banner"><div><span className="route-result-badge">MISSION OPERATIONS</span><h3>Mission {mission.mission_id} · {mission.status}</h3></div><span className={`badge ${(mission.priority || 'MEDIUM').toLowerCase()}`}>{mission.priority}</span></div>
     <div className="mission-summary-grid">
-      <div><small>MISSION ID</small><strong>{mission.mission_id}</strong></div><div><small>DISASTER ID</small><strong>{mission.disaster_id}</strong></div><div><small>ASSIGNED TEAM</small><strong>{selectedTeam?.name || mission.team_id}</strong><span>{selectedTeam ? `${mission.team_id} · ${selectedTeam.team_type}` : 'Assigned rescue team'}</span></div><div><small>DESTINATION</small><strong>{mission.destination_latitude}, {mission.destination_longitude}</strong></div><div><small>PRIORITY</small><strong>{mission.priority}</strong></div><div><small>STATUS</small><strong className="status-live">{mission.status}</strong></div><div><small>HOSPITAL</small><strong>{hospital?.name || mission.hospital_id || 'Not linked'}</strong></div><div><small>VEHICLE</small><strong>{vehicle?.name || vehicle?.registration_number || mission.vehicle_id || 'Not linked'}</strong></div><div><small>CREATED</small><strong>{mission.created_at || 'Just now'}</strong></div>
+      <div><small>MISSION ID</small><strong>{mission.mission_id}</strong></div><div><small>DISASTER ID</small><strong>{mission.disaster_id}</strong></div><div><small>ASSIGNED TEAM</small><strong>{selectedTeam?.name || mission.team_id}</strong><span>{selectedTeam ? `${mission.team_id} · ${selectedTeam.team_type}` : 'Assigned rescue team'}</span></div><div><small>DESTINATION</small><strong>{mission.destination_latitude}, {mission.destination_longitude}</strong></div><div><small>PRIORITY</small><strong>{mission.priority}</strong></div><div><small>STATUS</small><strong className="status-live">{mission.status}</strong></div><div><small>HOSPITAL</small><strong>{hospital?.name || mission.hospital_id || 'Not linked'}</strong></div><div><small>VEHICLE</small><strong>{vehicle?.name || vehicle?.registration_number || mission.vehicle_id || 'Not linked'}</strong></div><div><small>CREATED</small><strong>{mission.created_at || 'Just now'}</strong></div><div><small>SOURCE DETECTION</small><strong>{sourceDetection?.detection_id || 'Not linked'}</strong></div>
     </div>
     <div className="mission-related-grid">
+      <section className="related-section"><PanelHeader eyebrow="SOURCE DETECTION" title="Confirmed detection details" />{detectionLinksLoading && <span className="muted">Loading persisted detection links...</span>}{detectionLinksError && <span className="inventory-feedback inventory-feedback-error" role="alert">{detectionLinksError}</span>}{!detectionLinksLoading && !detectionLinksError && sourceDetection && <><div className="related-metrics"><span><small>CONFIRMED TYPE</small><b>{sourceDetection.disaster_type}</b></span><span><small>OPERATOR-ASSESSED SEVERITY</small><b>{sourceDetection.severity === null || sourceDetection.severity === undefined ? 'Not supplied' : `${sourceDetection.severity}/5`}</b></span><span><small>MODEL CONFIDENCE (NOT ACCURACY)</small><b>{Number.isFinite(sourceDetection.confidence) ? `${(sourceDetection.confidence * 100).toFixed(2)}%` : 'Not supplied'}</b></span><span><small>DETECTION COORDINATES</small><b>{sourceDetection.latitude}, {sourceDetection.longitude}</b></span></div><strong>Model evidence</strong>{sourceDetection.evidence?.length ? <ul className="historical-limitations-list">{sourceDetection.evidence.map((item, index) => <li key={`${item.class ?? item.class_name}-${index}`}>{item.class ?? item.class_name} · model confidence (not accuracy) {Number(item.confidence).toFixed(4)}{item.track_id !== undefined && item.track_id !== null ? ` · track ${item.track_id}` : ''}</li>)}</ul> : <span className="muted">No object evidence was returned.</span>}<p className="detection-advisory-note">Detection evidence is model output, not proof of a real-world disaster.</p></>}{!detectionLinksLoading && !detectionLinksError && !sourceDetection && <span className="muted">No confirmed source detection is linked to this mission.</span>}</section>
       <section className="related-section"><PanelHeader eyebrow="MISSION STATUS" title="Status actions" />{statusFeedback && <span className={`inventory-feedback inventory-feedback-${statusFeedback.type}`} role={statusFeedback.type === 'error' ? 'alert' : 'status'}>{statusFeedback.message}</span>}{missionUpdatingId !== '' ? <span className="muted" role="status">Updating mission status...</span> : <div className="status-actions">{actions.map((action) => <button className="text-button" type="button" key={action.status} onClick={() => onStatusChange(mission.mission_id, action.status)}>{action.label} <span aria-hidden="true">↗</span></button>)}{actions.length === 0 && <span className="muted">No further status actions available.</span>}</div>}</section>
       <section className="related-section"><PanelHeader eyebrow="ROUTE LINK" title="Route information" />{routeResult ? <div className="related-metrics"><span><small>DISTANCE</small><b>{routeResult.data?.distance_km || routeResult.distance_km} km</b></span><span><small>DURATION</small><b>{routeResult.data?.estimated_duration_minutes || routeResult.estimated_duration_minutes} min</b></span><span><small>RISK</small><b>{routeResult.data?.route_risk_score || routeResult.route_risk_score}</b></span></div> : <span className="muted">No route result linked to this mission yet.</span>}</section>
       <section className="related-section mission-resource-history"><PanelHeader eyebrow="MISSION RESOURCES" title="Allocated resources" />{missionAllocationsLoading && <span className="muted">Loading mission allocations...</span>}{missionAllocationsError && <span className="inventory-feedback inventory-feedback-error">{missionAllocationsError}</span>}{!missionAllocationsLoading && !missionAllocationsError && allocations.length === 0 && <span className="muted">No resources allocated to this mission.</span>}{!missionAllocationsLoading && !missionAllocationsError && allocations.map((allocation) => <div className="related-allocation-row" key={allocation.allocation_id}><div><strong>{allocation.resource_id}</strong><span>{allocation.quantity} units · {allocation.status}</span></div>{allocation.status === 'ALLOCATED' && <div className="allocation-actions"><button className="allocation-release-button" type="button" onClick={() => onRelease(allocation.allocation_id)} disabled={releasingId === allocation.allocation_id || cancellingId === allocation.allocation_id}>Release</button><button className="allocation-cancel-button" type="button" onClick={() => onCancel(allocation.allocation_id)} disabled={releasingId === allocation.allocation_id || cancellingId === allocation.allocation_id}>Cancel</button></div>}</div>)}</section>
@@ -1309,7 +1319,7 @@ function RescueRoutePlanning({ originLatitude, originLongitude, destinationLatit
   return (
     <section className="panel route-planning-panel" aria-labelledby="route-planning-title">
       <div className="panel-header"><div><span className="eyebrow">ROUTE PLANNING</span><h2 id="route-planning-title">Rescue Route Planning</h2></div><span className="recommendation-status">{result ? 'Mock estimate received' : 'Ready to plan'}</span></div>
-      <p className="recommendation-copy">Provide operator-verified origin and destination coordinates. Backend route results are mock estimates, not live navigation or verified road conditions.</p>
+      <p className="recommendation-copy">Provide operator-verified coordinates. The default distance is a straight-line estimate and duration uses a fixed-speed approximation; this is not road routing, live navigation, or verified road conditions.</p>
       <form className="route-planning-controls" onSubmit={(event) => { event.preventDefault(); onPlan() }}>
         <label htmlFor="route-origin-latitude">Origin latitude<input id="route-origin-latitude" type="number" step="any" min="-90" max="90" value={originLatitude} required onChange={(event) => onChange('originLatitude', event.target.value)} /></label>
         <label htmlFor="route-origin-longitude">Origin longitude<input id="route-origin-longitude" type="number" step="any" min="-180" max="180" value={originLongitude} required onChange={(event) => onChange('originLongitude', event.target.value)} /></label>
@@ -1319,7 +1329,7 @@ function RescueRoutePlanning({ originLatitude, originLongitude, destinationLatit
       </form>
       {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
       {loading && <span className="muted">Requesting a route estimate...</span>}
-      {result && !loading && !error && <div className="route-planning-result"><div className="route-result-badge">MOCK ROUTE ESTIMATE</div><div className="route-result-metrics"><div><small>DISTANCE</small><strong>{result.distance_km} km</strong></div><div><small>DURATION</small><strong>{result.estimated_duration_minutes} min</strong></div><div><small>RISK SCORE</small><strong>{result.route_risk_score}</strong></div><div><small>STATUS</small><strong>{result.route_status}</strong></div></div><p>{result.explanation}</p></div>}
+      {result && !loading && !error && <div className="route-planning-result"><div className="route-result-badge">STRAIGHT-LINE DEMO ESTIMATE</div><div className="route-result-metrics"><div><small>DISTANCE</small><strong>{result.distance_km} km</strong></div><div><small>DURATION</small><strong>{result.estimated_duration_minutes} min</strong></div><div><small>RISK SCORE</small><strong>{result.route_risk_score}</strong></div><div><small>STATUS</small><strong>{result.route_status}</strong></div></div><p>{result.explanation}</p></div>}
     </section>
   )
 }
@@ -1339,7 +1349,7 @@ function DisasterRiskAssessment({ form, onChange, onCalculate, loading, error, r
       <button className="inventory-allocation-button" type="submit" disabled={loading}>{loading ? 'Calculating...' : 'Calculate priority'}</button>
     </form>
     {error && <span className="inventory-feedback inventory-feedback-error" role="alert">{error}</span>}
-    {result && <div className="risk-priority-result" role="status"><strong>{result.priority_level} · {result.risk_score}</strong><span>Calculated for {result.disaster_id}. Review the backend result; it is not an approval to dispatch.</span><p>{result.reasoning}</p></div>}
+    {result && <div className="risk-priority-result" role="status"><strong>{result.priority_level} · {result.risk_score}</strong><span>Deterministic weighted score from supplied inputs; heuristic prioritization, not a forecast or dispatch approval. Calculated for {result.disaster_id}.</span><p>{result.reasoning}</p></div>}
   </section>
 }
 
@@ -1441,7 +1451,7 @@ function RecentActivitySummary({ events, loading, error, onViewAll }) {
 async function requestAuditEventPage(missionId, offset) {
   const params = new URLSearchParams({ limit: '10', offset: String(offset) })
   if (missionId) params.set('mission_id', missionId)
-  const response = await fetch(`http://127.0.0.1:8000/audit-events?${params}`)
+  const response = await fetch(apiUrl(`/audit-events?${params}`))
   const data = await response.json().catch(() => null)
   if (!response.ok) {
     throw new Error(data?.detail || `Audit history request failed with status ${response.status}`)
@@ -1556,10 +1566,16 @@ function SegmentationPanel({
   onToggleMask,
 }) {
   const canvasRef = useRef(null)
-  const [previewDimensions, setPreviewDimensions] = useState(null)
-  const [previewFailed, setPreviewFailed] = useState(false)
+  const [previewState, setPreviewState] = useState({
+    src: imagePreviewUrl,
+    dimensions: null,
+    failed: false,
+  })
   const [renderingOverlay, setRenderingOverlay] = useState(false)
   const hasUploadedAsset = typeof assetId === 'string' && assetId.trim().length > 0
+  const previewMatchesImage = previewState.src === imagePreviewUrl
+  const previewDimensions = previewMatchesImage ? previewState.dimensions : null
+  const previewFailed = previewMatchesImage && previewState.failed
   const imageMatchesResult = Boolean(
     result
     && !previewFailed
@@ -1569,17 +1585,24 @@ function SegmentationPanel({
   )
 
   useEffect(() => {
-    setPreviewDimensions(null)
-    setPreviewFailed(false)
-  }, [imagePreviewUrl])
-
-  useEffect(() => {
     const canvas = canvasRef.current
     const context = canvas?.getContext('2d')
+    let animationFrame
+    let cancelled = false
+    const resetRenderingState = () => {
+      animationFrame = window.requestAnimationFrame(() => {
+        if (!cancelled) setRenderingOverlay(false)
+      })
+    }
+    const cleanup = () => {
+      cancelled = true
+      if (animationFrame) window.cancelAnimationFrame(animationFrame)
+    }
+
     if (!canvas || !context || !result || !imageMatchesResult) {
       if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height)
-      setRenderingOverlay(false)
-      return undefined
+      resetRenderingState()
+      return cleanup
     }
 
     const { image_width: width, image_height: height, masks } = result.data
@@ -1587,11 +1610,10 @@ function SegmentationPanel({
     canvas.height = height
     context.clearRect(0, 0, width, height)
     if (masks.length === 0 || !Object.values(maskVisibility).some(Boolean)) {
-      setRenderingOverlay(false)
-      return undefined
+      resetRenderingState()
+      return cleanup
     }
 
-    setRenderingOverlay(true)
     const imageData = context.createImageData(width, height)
     const pixels = imageData.data
     const alpha = 0.42
@@ -1601,8 +1623,6 @@ function SegmentationPanel({
     let flatIndex = 0
     let framePixels = 0
     let frameOperations = 0
-    let animationFrame
-    let cancelled = false
 
     const drawChunk = () => {
       if (cancelled) return
@@ -1667,11 +1687,12 @@ function SegmentationPanel({
       }
     }
 
-    animationFrame = window.requestAnimationFrame(drawChunk)
-    return () => {
-      cancelled = true
-      if (animationFrame) window.cancelAnimationFrame(animationFrame)
-    }
+    animationFrame = window.requestAnimationFrame(() => {
+      if (cancelled) return
+      setRenderingOverlay(true)
+      animationFrame = window.requestAnimationFrame(drawChunk)
+    })
+    return cleanup
   }, [imageMatchesResult, maskVisibility, result])
 
   return (
@@ -1680,7 +1701,6 @@ function SegmentationPanel({
         <div><span className="eyebrow">SAM2 VISUAL SEGMENTATION</span><h2 id="sam-segmentation-title">Image Segmentation</h2></div>
         {result && <span className="recommendation-status">{result.data.mask_count} masks</span>}
       </div>
-      <p className="sam-segmentation-disclaimer" role="note">SAM2 produces generic visual segmentation regions. These masks do not independently identify disaster damage, affected areas, or severity.</p>
       <div className="sam-segmentation-controls">
         <p className="recommendation-copy">{hasUploadedAsset ? <>Using uploaded image asset <strong>{assetId}</strong>. No second upload is required.</> : 'Upload an image and complete image upload before running segmentation.'}</p>
         <button className="inventory-allocation-button" type="button" onClick={onRun} disabled={!hasUploadedAsset || loading}>
@@ -1706,9 +1726,17 @@ function SegmentationPanel({
                 alt={`Original image with SAM2 segmentation overlay${imageName ? `: ${imageName}` : ''}`}
                 onLoad={(event) => {
                   const { naturalWidth, naturalHeight } = event.currentTarget
-                  setPreviewDimensions({ width: naturalWidth, height: naturalHeight })
+                  setPreviewState({
+                    src: imagePreviewUrl,
+                    dimensions: { width: naturalWidth, height: naturalHeight },
+                    failed: false,
+                  })
                 }}
-                onError={() => setPreviewFailed(true)}
+                onError={() => setPreviewState({
+                  src: imagePreviewUrl,
+                  dimensions: null,
+                  failed: true,
+                })}
               />
               {imageMatchesResult && <canvas ref={canvasRef} className="sam-segmentation-canvas" aria-label="Transparent segmentation mask overlay" />}
             </div>
@@ -1785,6 +1813,9 @@ function App() {
   const [detectionHistory, setDetectionHistory] = useState([])
   const [detectionHistoryLoading, setDetectionHistoryLoading] = useState(false)
   const [detectionHistoryError, setDetectionHistoryError] = useState('')
+  const [detectionMissionLinks, setDetectionMissionLinks] = useState([])
+  const [detectionMissionLinksLoading, setDetectionMissionLinksLoading] = useState(false)
+  const [detectionMissionLinksError, setDetectionMissionLinksError] = useState('')
   const [detectionHeatmapFeatures, setDetectionHeatmapFeatures] = useState([])
   const [detectionHeatmapLoading, setDetectionHeatmapLoading] = useState(false)
   const [detectionHeatmapError, setDetectionHeatmapError] = useState('')
@@ -1811,6 +1842,7 @@ function App() {
   const [vehiclesLoading, setVehiclesLoading] = useState(true)
   const [vehiclesError, setVehiclesError] = useState('')
   const [selectedVehicleId, setSelectedVehicleId] = useState('')
+  const selectedVehicleIdRef = useRef('')
   const [vehicleLatitude, setVehicleLatitude] = useState('')
   const [vehicleLongitude, setVehicleLongitude] = useState('')
   const [vehicleStatus, setVehicleStatus] = useState('AVAILABLE')
@@ -1821,6 +1853,7 @@ function App() {
   const [sheltersLoading, setSheltersLoading] = useState(true)
   const [sheltersError, setSheltersError] = useState('')
   const [selectedShelterId, setSelectedShelterId] = useState('')
+  const selectedShelterIdRef = useRef('')
   const [shelterCapacity, setShelterCapacity] = useState('')
   const [shelterNearestLatitude, setShelterNearestLatitude] = useState('')
   const [shelterNearestLongitude, setShelterNearestLongitude] = useState('')
@@ -1836,7 +1869,7 @@ function App() {
   const [nearestVehicleLatitude, setNearestVehicleLatitude] = useState('')
   const [nearestVehicleLongitude, setNearestVehicleLongitude] = useState('')
   const [missions, setMissions] = useState([])
-  const [missionsLoading, setMissionsLoading] = useState(true)
+  const [, setMissionsLoading] = useState(true)
   const [missionsError, setMissionsError] = useState('')
   const [missionRanking, setMissionRanking] = useState(null)
   const [missionRankingLoading, setMissionRankingLoading] = useState(true)
@@ -1859,6 +1892,8 @@ function App() {
   const [detectionPreview, setDetectionPreview] = useState(null)
   const [detectionError, setDetectionError] = useState('')
   const [detectionConfirmed, setDetectionConfirmed] = useState(false)
+  const [handoffDisasterType, setHandoffDisasterType] = useState('')
+  const [handoffSeverity, setHandoffSeverity] = useState('')
   const [deploymentTeamId, setDeploymentTeamId] = useState('')
   const [deploymentForm, setDeploymentForm] = useState({
     disasterId: '',
@@ -1930,6 +1965,11 @@ function App() {
   const [selectedAllocationMissionId, setSelectedAllocationMissionIdState] = useState('')
 
   const setSelectedAllocationMissionId = (missionId) => {
+    if (missionId !== selectedAllocationMissionId) {
+      setMissionAllocationsLoading(Boolean(missionId))
+      setMissionAllocationsError('')
+      if (!missionId) setMissionAllocations([])
+    }
     setSelectedAllocationMissionIdState(missionId)
     setReadinessMissionId(missionId)
     setRecommendationMissionId(missionId)
@@ -1951,21 +1991,37 @@ function App() {
     second: '2-digit',
     hour12: true,
   }).format(currentTime)
+  const requestVehicles = useCallback(async () => {
+    const response = await fetch(apiUrl('/vehicles'))
+    if (!response.ok) {
+      throw new Error(`Emergency vehicle request failed with status ${response.status}`)
+    }
+
+    const data = await response.json()
+    return Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : []
+  }, [])
+
+  const updateVehicles = useCallback((nextVehicles) => {
+    const currentId = selectedVehicleIdRef.current
+    const nextSelectedVehicleId = currentId && nextVehicles.some((vehicle) => vehicle.vehicle_id === currentId)
+      ? currentId
+      : nextVehicles[0]?.vehicle_id || ''
+    selectedVehicleIdRef.current = nextSelectedVehicleId
+    setVehicles(nextVehicles)
+    setSelectedVehicleId(nextSelectedVehicleId)
+    const selectedVehicle = nextVehicles.find((vehicle) => vehicle.vehicle_id === nextSelectedVehicleId)
+    if (selectedVehicle) {
+      setVehicleLatitude(String(selectedVehicle.latitude))
+      setVehicleLongitude(String(selectedVehicle.longitude))
+      setVehicleStatus(selectedVehicle.status)
+    }
+  }, [])
+
   const fetchVehicles = async () => {
     setVehiclesLoading(true)
     setVehiclesError('')
-
     try {
-      const response = await fetch('http://127.0.0.1:8000/vehicles')
-
-      if (!response.ok) {
-        throw new Error(`Emergency vehicle request failed with status ${response.status}`)
-      }
-
-      const data = await response.json()
-      const nextVehicles = Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : []
-      setVehicles(nextVehicles)
-      setSelectedVehicleId((currentId) => currentId && nextVehicles.some((vehicle) => vehicle.vehicle_id === currentId) ? currentId : nextVehicles[0]?.vehicle_id || '')
+      updateVehicles(await requestVehicles())
     } catch (error) {
       setVehicles([])
       setVehiclesError(error instanceof Error ? error.message : 'Unable to load emergency vehicles.')
@@ -1992,7 +2048,7 @@ function App() {
     setTeamsError('')
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/available-team?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`)
+      const response = await fetch(apiUrl(`/available-team?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`))
       const errorData = response.ok ? null : await response.json().catch(() => null)
 
       if (!response.ok) {
@@ -2016,7 +2072,7 @@ function App() {
     setMissionsLoading(true)
     setMissionsError('')
     try {
-      const response = await fetch('http://127.0.0.1:8000/missions')
+      const response = await fetch(apiUrl('/missions'))
       if (!response.ok) {
         throw new Error(`Mission request failed with status ${response.status}`)
       }
@@ -2032,9 +2088,30 @@ function App() {
     }
   }
 
+  const fetchDetectionMissionLinks = async () => {
+    setDetectionMissionLinksLoading(true)
+    setDetectionMissionLinksError('')
+    try {
+      const response = await fetch(apiUrl('/detection-mission-links?limit=500'))
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(data?.detail || `Detection mission history request failed with status ${response.status}`)
+      }
+      if (!Array.isArray(data)) {
+        throw new Error('Detection mission history returned an invalid response.')
+      }
+      setDetectionMissionLinks(data)
+    } catch (error) {
+      setDetectionMissionLinks([])
+      setDetectionMissionLinksError(error instanceof Error ? error.message : 'Unable to load detection mission history.')
+    } finally {
+      setDetectionMissionLinksLoading(false)
+    }
+  }
+
   const refreshResourceInventory = async () => {
     try {
-      const response = await fetch('http://127.0.0.1:8000/available-resources')
+      const response = await fetch(apiUrl('/available-resources'))
       if (!response.ok) {
         throw new Error(`Emergency resource request failed with status ${response.status}`)
       }
@@ -2051,7 +2128,7 @@ function App() {
     setMissionRankingError('')
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/missions/ranked')
+      const response = await fetch(apiUrl('/missions/ranked'))
       const data = await response.json().catch(() => null)
       if (!response.ok) {
         throw new Error(data?.detail || `Mission ranking request failed with status ${response.status}`)
@@ -2085,20 +2162,35 @@ function App() {
     }
   }
 
+  const requestShelters = useCallback(async () => {
+    const response = await fetch(apiUrl('/shelters'))
+    if (!response.ok) {
+      throw new Error(`Shelter request failed with status ${response.status}`)
+    }
+
+    const data = await response.json()
+    return Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : []
+  }, [])
+
+  const updateShelters = useCallback((nextShelters) => {
+    const currentId = selectedShelterIdRef.current
+    const nextSelectedShelterId = currentId && nextShelters.some((shelter) => shelter.shelter_id === currentId)
+      ? currentId
+      : nextShelters[0]?.shelter_id || ''
+    selectedShelterIdRef.current = nextSelectedShelterId
+    setShelters(nextShelters)
+    setSelectedShelterId(nextSelectedShelterId)
+    const selectedShelter = nextShelters.find((shelter) => shelter.shelter_id === nextSelectedShelterId)
+    if (selectedShelter) {
+      setShelterCapacity(String(selectedShelter.available_capacity))
+    }
+  }, [])
+
   const fetchShelters = async () => {
     setSheltersLoading(true)
     setSheltersError('')
-
     try {
-      const response = await fetch('http://127.0.0.1:8000/shelters')
-      if (!response.ok) {
-        throw new Error(`Shelter request failed with status ${response.status}`)
-      }
-
-      const data = await response.json()
-      const nextShelters = Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : []
-      setShelters(nextShelters)
-      setSelectedShelterId((currentId) => currentId && nextShelters.some((shelter) => shelter.shelter_id === currentId) ? currentId : nextShelters[0]?.shelter_id || '')
+      updateShelters(await requestShelters())
     } catch (error) {
       setShelters([])
       setSheltersError(error instanceof Error ? error.message : 'Unable to load emergency shelters.')
@@ -2110,7 +2202,7 @@ function App() {
   useEffect(() => {
     const fetchHospitals = async () => {
       try {
-        const response = await fetch('http://127.0.0.1:8000/hospitals')
+        const response = await fetch(apiUrl('/hospitals'))
 
         if (!response.ok) {
           throw new Error(`Hospital request failed with status ${response.status}`)
@@ -2127,7 +2219,7 @@ function App() {
 
     const fetchResources = async () => {
       try {
-        const response = await fetch('http://127.0.0.1:8000/available-resources')
+        const response = await fetch(apiUrl('/available-resources'))
 
         if (!response.ok) {
           throw new Error(`Emergency resource request failed with status ${response.status}`)
@@ -2143,13 +2235,41 @@ function App() {
       }
     }
 
+    let active = true
     fetchHospitals()
     fetchResources()
-    fetchVehicles()
-    fetchShelters()
-    fetchMissions()
-    fetchMissionRanking()
-  }, [])
+    requestVehicles()
+      .then((nextVehicles) => {
+        if (active) updateVehicles(nextVehicles)
+      })
+      .catch((error) => {
+        if (!active) return
+        setVehicles([])
+        setVehiclesError(error instanceof Error ? error.message : 'Unable to load emergency vehicles.')
+      })
+      .finally(() => {
+        if (active) setVehiclesLoading(false)
+      })
+    requestShelters()
+      .then((nextShelters) => {
+        if (active) updateShelters(nextShelters)
+      })
+      .catch((error) => {
+        if (!active) return
+        setShelters([])
+        setSheltersError(error instanceof Error ? error.message : 'Unable to load emergency shelters.')
+      })
+      .finally(() => {
+        if (active) setSheltersLoading(false)
+      })
+    Promise.resolve().then(() => {
+      if (!active) return
+      fetchMissions()
+      fetchMissionRanking()
+      fetchDetectionMissionLinks()
+    })
+    return () => { active = false }
+  }, [requestShelters, requestVehicles, updateShelters, updateVehicles])
 
   useEffect(() => {
     let active = true
@@ -2184,7 +2304,7 @@ function App() {
     setMissionAllocationsError('')
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/mission/${missionId}/allocations`)
+      const response = await fetch(apiUrl(`/mission/${missionId}/allocations`))
 
       if (!response.ok) {
         const data = await response.json().catch(() => null)
@@ -2202,35 +2322,56 @@ function App() {
   }
 
   useEffect(() => {
-    fetchMissionAllocations(selectedAllocationMissionId)
+    if (!selectedAllocationMissionId) return undefined
+
+    let active = true
+    const loadMissionAllocations = async () => {
+      try {
+        const response = await fetch(apiUrl(`/mission/${selectedAllocationMissionId}/allocations`))
+        if (!response.ok) {
+          const data = await response.json().catch(() => null)
+          throw new Error(data?.detail || `Mission allocation history request failed with status ${response.status}`)
+        }
+
+        const data = await response.json()
+        if (!active) return
+        setMissionAllocations(Array.isArray(data) ? data : [])
+        setMissionAllocationsError('')
+      } catch (error) {
+        if (!active) return
+        setMissionAllocations([])
+        setMissionAllocationsError(error instanceof Error ? error.message : 'Unable to load mission allocation history.')
+      } finally {
+        if (active) setMissionAllocationsLoading(false)
+      }
+    }
+
+    void loadMissionAllocations()
+    return () => { active = false }
   }, [selectedAllocationMissionId])
 
-  useEffect(() => {
-    const selectedVehicle = vehicles.find((vehicle) => vehicle.vehicle_id === selectedVehicleId)
+  const handleAction = (action) => setNotice(`${action} queued for command review.`)
+
+  const selectVehicle = (vehicleId) => {
+    selectedVehicleIdRef.current = vehicleId
+    setSelectedVehicleId(vehicleId)
+    const selectedVehicle = vehicles.find((vehicle) => vehicle.vehicle_id === vehicleId)
     if (selectedVehicle) {
       setVehicleLatitude(String(selectedVehicle.latitude))
       setVehicleLongitude(String(selectedVehicle.longitude))
       setVehicleStatus(selectedVehicle.status)
     }
-  }, [selectedVehicleId, vehicles])
-
-  useEffect(() => {
-    const selectedShelter = shelters.find((shelter) => shelter.shelter_id === selectedShelterId)
-    if (selectedShelter) {
-      setShelterCapacity(String(selectedShelter.available_capacity))
-    }
-  }, [selectedShelterId, shelters])
-
-  const handleAction = (action) => setNotice(`${action} queued for command review.`)
-
-  const selectVehicle = (vehicleId) => {
-    setSelectedVehicleId(vehicleId)
     setVehicleUpdateSuccess('')
     setVehicleUpdateError('')
   }
 
   const selectShelter = (shelterId) => {
+    selectedShelterIdRef.current = shelterId
     setSelectedShelterId(shelterId)
+    const selectedShelter = shelters.find((shelter) => shelter.shelter_id === shelterId)
+    if (selectedShelter) {
+      setShelterCapacity(String(selectedShelter.available_capacity))
+    }
     setShelterUpdateSuccess('')
     setShelterUpdateError('')
   }
@@ -2269,7 +2410,7 @@ function App() {
     setNearestShelterLoading(true)
     setNearestShelterError('')
     try {
-      const response = await fetch(`http://127.0.0.1:8000/nearest-shelter?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`)
+      const response = await fetch(apiUrl(`/nearest-shelter?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`))
       const data = await response.json().catch(() => null)
       if (!response.ok) {
         throw new Error(data?.detail || `Nearest shelter request failed with status ${response.status}`)
@@ -2299,7 +2440,7 @@ function App() {
     setShelterUpdateSuccess('')
     setShelterUpdateError('')
     try {
-      const response = await fetch(`http://127.0.0.1:8000/shelters/${encodeURIComponent(selectedShelterId)}/capacity`, {
+      const response = await fetch(apiUrl(`/shelters/${encodeURIComponent(selectedShelterId)}/capacity`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ available_capacity: capacity }),
@@ -2336,7 +2477,7 @@ function App() {
     setVehicleUpdateError('')
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/vehicles/${encodeURIComponent(selectedVehicleId)}/${operation}`, {
+      const response = await fetch(apiUrl(`/vehicles/${encodeURIComponent(selectedVehicleId)}/${operation}`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(operation === 'location' ? { latitude, longitude } : { status: vehicleStatus }),
@@ -2373,7 +2514,7 @@ function App() {
     setNearestHospitalError('')
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/nearest-hospital?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`)
+      const response = await fetch(apiUrl(`/nearest-hospital?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`))
 
       if (!response.ok) {
         throw new Error(`Nearest hospital request failed with status ${response.status}`)
@@ -2404,7 +2545,7 @@ function App() {
     setNearestVehicleError('')
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/nearest-vehicle?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`)
+      const response = await fetch(apiUrl(`/nearest-vehicle?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`))
 
       if (!response.ok) {
         throw new Error(`Nearest vehicle request failed with status ${response.status}`)
@@ -2494,8 +2635,8 @@ function App() {
     try {
       const response = await fetch(
         detectionPreview
-          ? 'http://127.0.0.1:8000/mission/from-detection'
-          : 'http://127.0.0.1:8000/deploy-team',
+          ? apiUrl('/mission/from-detection')
+          : apiUrl('/deploy-team'),
         {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2539,6 +2680,8 @@ function App() {
         fetchAvailableTeams(data.destination_latitude, data.destination_longitude),
         fetchMissions(),
         fetchMissionRanking(),
+        fetchVehicles(),
+        fetchDetectionMissionLinks(),
       ])
     } catch (error) {
       setDeploymentError(error instanceof Error ? error.message : 'Unable to deploy rescue team.')
@@ -2568,6 +2711,7 @@ function App() {
         'longitude',
         'severity',
         'confidence',
+        'evidence',
         'affected_population',
         'critical_infrastructure',
       ])
@@ -2586,8 +2730,8 @@ function App() {
       if (!Number.isFinite(candidate.longitude) || candidate.longitude < -180 || candidate.longitude > 180) {
         throw new Error('longitude must be a number between -180 and 180.')
       }
-      if (candidate.severity !== undefined && (!Number.isInteger(candidate.severity) || candidate.severity < 1 || candidate.severity > 5)) {
-        throw new Error('severity must be a whole number between 1 and 5.')
+      if (!Number.isInteger(candidate.severity) || candidate.severity < 1 || candidate.severity > 5) {
+        throw new Error('operator-assessed severity must be a whole number between 1 and 5.')
       }
       if (candidate.confidence !== undefined && (!Number.isFinite(candidate.confidence) || candidate.confidence < 0 || candidate.confidence > 1)) {
         throw new Error('confidence must be a number between 0 and 1.')
@@ -2598,11 +2742,38 @@ function App() {
       if (candidate.critical_infrastructure !== undefined && typeof candidate.critical_infrastructure !== 'boolean') {
         throw new Error('critical_infrastructure must be true or false.')
       }
+      if (candidate.evidence !== undefined && !Array.isArray(candidate.evidence)) {
+        throw new Error('evidence must be a list of detection observations.')
+      }
+      const evidence = (candidate.evidence || []).map((item, index) => {
+        const className = typeof item?.class_name === 'string'
+          ? item.class_name.trim()
+          : typeof item?.class === 'string' ? item.class.trim() : ''
+        if (!className || !Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 1) {
+          throw new Error(`evidence item ${index + 1} needs a class and confidence from 0 to 1.`)
+        }
+        if (item.bbox !== undefined && item.bbox !== null && (
+          !item.bbox || typeof item.bbox !== 'object' || Array.isArray(item.bbox)
+          || ['x1', 'y1', 'x2', 'y2'].some((key) => !Number.isFinite(item.bbox[key]))
+        )) {
+          throw new Error(`evidence item ${index + 1} has an invalid bounding box.`)
+        }
+        if (item.track_id !== undefined && item.track_id !== null && !Number.isInteger(item.track_id)) {
+          throw new Error(`evidence item ${index + 1} has an invalid track ID.`)
+        }
+        return {
+          class_name: className,
+          confidence: item.confidence,
+          ...(item.bbox ? { bbox: item.bbox } : {}),
+          ...(item.track_id !== undefined ? { track_id: item.track_id } : {}),
+        }
+      })
       const normalized = {
         ...candidate,
         detection_id: candidate.detection_id.trim(),
         disaster_id: candidate.disaster_id.trim(),
         disaster_type: candidate.disaster_type.trim(),
+        evidence,
       }
       setDetectionPreview(normalized)
       setDeploymentForm((currentForm) => ({
@@ -2614,7 +2785,7 @@ function App() {
       setTeams([])
       setTeamSearchPerformed(false)
       setDeploymentTeamId('')
-      setNotice(`Detection ${normalized.detection_id} validated. Review and confirm mission creation.`)
+      setNotice(`Detection ${normalized.detection_id} validated. Review model evidence and operator-assessed severity, then explicitly confirm mission creation.`)
       return true
     } catch (error) {
       setDetectionPreview(null)
@@ -2657,7 +2828,7 @@ function App() {
     setReadinessError('')
     setReadinessAssessment(null)
     try {
-      const response = await fetch('http://127.0.0.1:8000/assess-resource-readiness-for-mission', {
+      const response = await fetch(apiUrl('/assess-resource-readiness-for-mission'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mission_id: readinessMissionId, requirements }),
@@ -2718,7 +2889,7 @@ function App() {
     setRecommendationError('')
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/${recommendationMissionId ? 'recommend-resources-for-mission' : 'allocate-resource'}`, {
+      const response = await fetch(apiUrl(`/${recommendationMissionId ? 'recommend-resources-for-mission' : 'allocate-resource'}`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(recommendationMissionId ? {
@@ -2771,7 +2942,7 @@ function App() {
     setInventoryAllocationResult(null)
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/allocate-resource-inventory', {
+      const response = await fetch(apiUrl('/allocate-resource-inventory'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2828,7 +2999,7 @@ function App() {
     setMissionAllocationResult(null)
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/allocate-resource-to-mission', {
+      const response = await fetch(apiUrl('/allocate-resource-to-mission'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2869,7 +3040,7 @@ function App() {
     setAllocationReleaseError('')
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/release-resource-allocation', {
+      const response = await fetch(apiUrl('/release-resource-allocation'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ allocation_id: allocationId }),
@@ -2904,7 +3075,7 @@ function App() {
     setAllocationCancellationError('')
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/cancel-resource-allocation', {
+      const response = await fetch(apiUrl('/cancel-resource-allocation'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ allocation_id: allocationId }),
@@ -2964,7 +3135,7 @@ function App() {
     setRiskResult(null)
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/risk-priority', {
+      const response = await fetch(apiUrl('/risk-priority'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3009,7 +3180,7 @@ function App() {
     setRoutePlanningError('')
     setRoutePlanningResult(null)
     try {
-      const response = await fetch('http://127.0.0.1:8000/calculate-route', {
+      const response = await fetch(apiUrl('/calculate-route'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3039,7 +3210,7 @@ function App() {
     setMissionStatusFeedback(null)
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/mission/${missionId}/status`, {
+      const response = await fetch(apiUrl(`/mission/${missionId}/status`), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
@@ -3071,6 +3242,7 @@ function App() {
         fetchMissions(),
         fetchAvailableTeams(),
         fetchMissionRanking(),
+        fetchVehicles(),
         fetchMissionAllocations(missionId),
         refreshResourceInventory(),
         fetchAuditEvents(),
@@ -3085,6 +3257,11 @@ function App() {
   }
 
   const selectedResource = resources.find((resource) => String(resource.resource_id) === selectedResourceId)
+  const selectedMission = missions.find((mission) => mission.mission_id === selectedAllocationMissionId)
+    || (deploymentResult?.mission_id === selectedAllocationMissionId ? deploymentResult : null)
+  const selectedDetectionLink = detectionMissionLinks.find(
+    (link) => link.mission_id === selectedMission?.mission_id,
+  )
   const inventoryQuantity = Number(allocationQuantity)
   const inventoryAllocationDisabled = inventoryAllocationLoading
     || !selectedResource
@@ -3093,9 +3270,7 @@ function App() {
     || inventoryQuantity > selectedResource.available_quantity
   const missionAllocationDisabled = missionAllocationLoading
     || !selectedAllocationMissionId
-    || ['COMPLETED', 'CANCELLED'].includes(
-      missions.find((mission) => mission.mission_id === selectedAllocationMissionId)?.status,
-    )
+    || ['COMPLETED', 'CANCELLED'].includes(selectedMission?.status)
     || Boolean(missionUpdatingId || releasingAllocationId || cancellingAllocationId)
     || !selectedResource
     || !Number.isInteger(inventoryQuantity)
@@ -3141,6 +3316,9 @@ function App() {
     setObjectDetectionLatitude('')
     setObjectDetectionLongitude('')
     setObjectDetectionLocation('')
+    setHandoffDisasterId('')
+    setHandoffDisasterType('')
+    setHandoffSeverity('')
     setImagePreviewError(false)
     if (!file) {
       setSelectedImage(null)
@@ -3177,6 +3355,9 @@ function App() {
     setObjectDetectionLatitude('')
     setObjectDetectionLongitude('')
     setObjectDetectionLocation('')
+    setHandoffDisasterId('')
+    setHandoffDisasterType('')
+    setHandoffSeverity('')
     if (imageInputRef.current) imageInputRef.current.value = ''
   }
 
@@ -3194,10 +3375,12 @@ function App() {
     setObjectDetectionResult(null)
     setObjectDetectionCoordinatesSupplied(false)
     setHandoffDisasterId('')
+    setHandoffDisasterType('')
+    setHandoffSeverity('')
     const formData = new FormData()
     formData.append('file', selectedImage)
     try {
-      const response = await fetch('http://127.0.0.1:8000/upload-image', { method: 'POST', body: formData })
+      const response = await fetch(apiUrl('/upload-image'), { method: 'POST', body: formData })
       const data = await response.json().catch(() => null)
       if (!response.ok) {
         const detail = typeof data?.detail === 'string' ? data.detail : typeof data?.message === 'string' ? data.message : `Image upload failed with status ${response.status}.`
@@ -3253,7 +3436,7 @@ function App() {
     formData.append('file', selectedVideo)
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/upload-video', {
+      const response = await fetch(apiUrl('/upload-video'), {
         method: 'POST',
         body: formData,
       })
@@ -3289,7 +3472,7 @@ function App() {
     setVideoTrackingResult(null)
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/track', {
+      const response = await fetch(apiUrl('/track'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ asset_id: videoAssetId, max_frames: maxFrames }),
@@ -3333,7 +3516,7 @@ function App() {
     setImageClassificationError('')
     setImageClassificationResult(null)
     try {
-      const response = await fetch('http://127.0.0.1:8000/classify-image', {
+      const response = await fetch(apiUrl('/classify-image'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ asset_id: imageUploadResult.assetId }),
@@ -3381,7 +3564,7 @@ function App() {
     setSegmentationMaskVisibility({})
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/segment', {
+      const response = await fetch(apiUrl('/segment'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ asset_id: assetId }),
@@ -3453,9 +3636,11 @@ function App() {
     setObjectDetectionResult(null)
     setObjectDetectionCoordinatesSupplied(false)
     setHandoffDisasterId('')
+    setHandoffDisasterType('')
+    setHandoffSeverity('')
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/detect', {
+      const response = await fetch(apiUrl('/detect'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -3480,6 +3665,7 @@ function App() {
       }
       setObjectDetectionResult(data)
       setObjectDetectionCoordinatesSupplied(coordinatesSupplied)
+      setHandoffDisasterType(data.disaster === 'Unclassified objects detected' ? '' : data.disaster)
       await Promise.all([fetchDetectionHistory(), fetchDetectionHeatmap()])
     } catch (error) {
       setObjectDetectionError(error instanceof TypeError
@@ -3494,7 +3680,7 @@ function App() {
     setDetectionHistoryLoading(true)
     setDetectionHistoryError('')
     try {
-      const response = await fetch('http://127.0.0.1:8000/detections?limit=100')
+      const response = await fetch(apiUrl('/detections?limit=100'))
       const data = await response.json().catch(() => null)
       if (!response.ok) {
         throw new Error(typeof data?.detail === 'string' ? data.detail : `Detection history request failed with status ${response.status}.`)
@@ -3515,7 +3701,7 @@ function App() {
     setDetectionHeatmapLoading(true)
     setDetectionHeatmapError('')
     try {
-      const response = await fetch('http://127.0.0.1:8000/heatmap')
+      const response = await fetch(apiUrl('/heatmap'))
       const data = await response.json().catch(() => null)
       if (!response.ok) {
         throw new Error(typeof data?.detail === 'string' ? data.detail : `Detection location request failed with status ${response.status}.`)
@@ -3540,14 +3726,23 @@ function App() {
       || !objectDetectionCoordinatesSupplied
       || !hasValidIncidentCoordinates(latitude, longitude)
       || !handoffDisasterId.trim()
+      || !handoffDisasterType.trim()
+      || !Number.isInteger(Number(handoffSeverity))
     ) return
     const detection = {
       detection_id: objectDetectionResult.incident_id,
       disaster_id: handoffDisasterId.trim(),
-      disaster_type: objectDetectionResult.disaster,
+      disaster_type: handoffDisasterType.trim(),
       latitude,
       longitude,
+      severity: Number(handoffSeverity),
       ...(objectDetectionResult.confidence !== undefined ? { confidence: objectDetectionResult.confidence } : {}),
+      evidence: (objectDetectionResult.detected_objects || []).map((object) => ({
+        class_name: object.class ?? object.class_name,
+        confidence: object.confidence,
+        ...(object.bbox ? { bbox: object.bbox } : {}),
+        ...(object.track_id !== undefined && object.track_id !== null ? { track_id: object.track_id } : {}),
+      })),
     }
     const adapterJson = JSON.stringify(detection, null, 2)
     setDetectionJson(adapterJson)
@@ -3575,7 +3770,6 @@ function App() {
       teams: 'missions',
       vehicles: 'facilities',
       shelters: 'facilities',
-      'tactical-copilot': 'analysis',
     }
     setActiveModule(workspaceByModule[moduleId] || moduleId)
     setSidebarOpen(false)
@@ -3584,7 +3778,7 @@ function App() {
 
   return (
     <main className="app-shell">
-      <header className="topbar"><div className="brand-lockup"><div className="brand-mark"><Icon>✦</Icon></div><div><strong>GeoGuardian <em>AI</em></strong><span>Emergency Rescue Command Center</span></div></div><div className="topbar-meta"><div className="command-time"><span className="live-clock"><i className="pulse-dot" /> LOCAL CLOCK</span><strong>{currentClock}</strong><small>{currentDate}</small></div><div className="system-status"><span className="pulse-dot" /><span><small>SYSTEM STATUS</small>Operational</span></div><button className="profile-button" type="button" aria-label="Open user profile">AC<span>▾</span></button></div></header>
+      <header className="topbar"><div className="brand-lockup"><div className="brand-mark"><Icon>✦</Icon></div><div><strong>GeoGuardian <em>AI</em></strong><span>Emergency Rescue Command Center</span></div></div><div className="topbar-meta"><div className="command-time"><span className="live-clock">LOCAL CLOCK</span><strong>{currentClock}</strong><small>{currentDate}</small></div><div className="system-status status-unverified"><span><small>SYSTEM HEALTH</small>Not assessed</span></div><button className="profile-button" type="button" aria-label="Open user profile">AC<span>▾</span></button></div></header>
       <div className="workspace-shell">
         <button className="sidebar-toggle" type="button" aria-expanded={sidebarOpen} aria-controls="command-sidebar" onClick={() => setSidebarOpen((open) => !open)}><Icon>☰</Icon> Workspaces</button>
         {sidebarOpen && <button className="sidebar-scrim" type="button" aria-label="Close workspace navigation" onClick={() => setSidebarOpen(false)} />}
@@ -3593,12 +3787,8 @@ function App() {
           <nav aria-label="Workspaces">{workspaceNavigationItems.map((item) => <button key={item.id} type="button" className={`sidebar-link ${activeModule === item.id ? 'active' : ''}`} aria-current={activeModule === item.id ? 'page' : undefined} onClick={() => navigateTo(item.id)}><Icon>{item.icon}</Icon><span>{item.label}</span></button>)}</nav>
           <div className="sidebar-note">Recommendations are advisory. Confirm incident details and operational data before action.</div>
         </aside>
-        <div className={`dashboard-content workspace-${activeModule}`}>
-        {operationalDataWorkspaceIds.has(activeModule) && <aside className="simulated-data-notice" aria-labelledby="simulated-data-notice-title">
-          <strong id="simulated-data-notice-title">DEMO DATA / SIMULATED</strong>
-          <p>Hospitals, shelters, rescue teams, vehicles, and inventory are deterministic demo records. Their locations, capacities, inventory, and availability/status values are not verified real-world information. Route results are deterministic estimates, not live navigation. Mission or allocation updates change application records only and do not confirm real-world deployment or availability.</p>
-        </aside>}
-        <section className="welcome-row"><div><span className="eyebrow">COMMAND CENTER / OVERVIEW</span><h1>Overview</h1><p>Operational records and available response data.</p></div></section>
+        <div className={`dashboard-content workspace-${activeModule}`} hidden={activeModule === 'tactical-copilot'}>
+        <section className="welcome-row"><div><span className="eyebrow">COMMAND CENTER / OVERVIEW</span><h1>Overview</h1><p>Local application records and estimated or external data; no live-feed health is implied.</p></div></section>
         <section className="panel image-analysis-panel" aria-labelledby="image-upload-title" style={{ marginBottom: 22 }}>
           <div className="panel-header"><div><span className="eyebrow">IMAGE INGESTION</span><h2 id="image-upload-title">Image Upload</h2></div></div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 18, alignItems: 'start' }}>
@@ -3620,7 +3810,7 @@ function App() {
               {imageClassificationError && <span className="inventory-feedback inventory-feedback-error" role="alert">{imageClassificationError}</span>}
               {imageClassificationResult && <div className="inventory-feedback inventory-feedback-success" role="status" style={{ overflowWrap: 'anywhere' }}>
                 <div>Predicted class: {imageClassificationResult.predictedClass}</div>
-                <div>Confidence: {(imageClassificationResult.confidence * 100).toFixed(2)}%</div>
+                <div>Model confidence (not accuracy): {(imageClassificationResult.confidence * 100).toFixed(2)}%</div>
                 <div>Class probabilities:</div>
                 {Object.entries(imageClassificationResult.probabilities).map(([className, probability]) => (
                   <div key={className}>{className}: {(probability * 100).toFixed(2)}%</div>
@@ -3642,15 +3832,48 @@ function App() {
           <div className="module-header"><div><span className="eyebrow">OPERATIONAL RECORD</span><h1>Audit History</h1><p>Review recorded mission and resource events.</p></div></div>
           <AuditHistoryPanel missions={missions} events={auditEvents} total={auditTotal} offset={auditOffset} limit={10} loading={auditLoading} error={auditError} missionId={auditMissionId} onMissionChange={(missionId) => { setAuditMissionId(missionId); fetchAuditEvents(missionId, 0) }} onPageChange={(offset) => fetchAuditEvents(auditMissionId, offset)} onRefresh={() => fetchAuditEvents()} />
         </section>
-        <section id="dashboard" className="page-section dashboard-section"><section className="metrics-grid" aria-label="Operational summary"><MetricCard label="Active Missions" value={missionRankingLoading ? '—' : missionRankingError || missionsError ? 'Unavailable' : String(missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status)).length)} detail="From current mission records" icon="⌁" tone="red" /><MetricCard label="Available Teams" value={!teamSearchPerformed ? '—' : teamsLoading ? '—' : teamsError ? 'Unavailable' : String(teams.filter((team) => team.availability === 'AVAILABLE').length)} detail="Search an operator-verified location" icon="♙" tone="teal" /><MetricCard label="Available Vehicles" value={vehiclesLoading ? '—' : vehiclesError ? 'Unavailable' : String(vehicles.filter((vehicle) => vehicle.status === 'AVAILABLE').length)} detail="From current vehicle records" icon="▣" tone="blue" /><MetricCard label="Available Resources" value={resourcesLoading ? '—' : resourcesError ? 'Unavailable' : String(resources.reduce((total, resource) => total + (Number(resource.available_quantity) || 0), 0))} detail="Units across indexed inventory" icon="◈" tone="amber" /></section>
-        <div className="command-grid"><MissionStatusPanel ranking={missionRanking} loading={missionRankingLoading} error={missionRankingError} updatingId={missionUpdatingId} operationInProgress={Boolean(missionAllocationLoading || releasingAllocationId || cancellingAllocationId)} feedback={missionStatusFeedback} onRefresh={() => Promise.all([fetchMissions(), fetchMissionRanking()])} onStatusChange={updateMissionStatus} /><section className="panel map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Emergency Response Map" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} /></div><div className="map-footer"><span><i className="legend-dot critical" /> Active incidents</span><span><i className="legend-dot hospital" /> Hospitals</span><span><i className="legend-dot team" /> Rescue teams</span><span><i className="legend-dot vehicle" /> Emergency vehicles</span></div></section></div>
+        <section id="dashboard" className="page-section dashboard-section"><section className="metrics-grid" aria-label="Local record summary">
+          <MetricCard label="Active Missions" value={missionRankingLoading ? '—' : missionRankingError || missionsError ? 'Unavailable' : String(missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status)).length)} icon="⌁" tone="red" />
+          <MetricCard label="Available Teams" value={!teamSearchPerformed ? '—' : teamsLoading ? '—' : teamsError ? 'Unavailable' : String(teams.filter((team) => team.availability === 'AVAILABLE').length)} icon="♙" tone="teal" />
+          <MetricCard label="Available Vehicles" value={vehiclesLoading ? '—' : vehiclesError ? 'Unavailable' : String(vehicles.filter((vehicle) => vehicle.status === 'AVAILABLE').length)} icon="▣" tone="blue" />
+          <MetricCard label="Available Resources" value={resourcesLoading ? '—' : resourcesError ? 'Unavailable' : String(resources.reduce((total, resource) => total + (Number(resource.available_quantity) || 0), 0))} icon="◈" tone="amber" />
+        </section>
+        <div className="command-grid"><MissionStatusPanel ranking={missionRanking} detectionMissionLinks={detectionMissionLinks} loading={missionRankingLoading} error={missionRankingError} updatingId={missionUpdatingId} operationInProgress={Boolean(missionAllocationLoading || releasingAllocationId || cancellingAllocationId)} feedback={missionStatusFeedback} onRefresh={() => Promise.all([fetchMissions(), fetchMissionRanking(), fetchDetectionMissionLinks()])} onStatusChange={updateMissionStatus} /><section className="panel map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Emergency Response Map" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} /></div><div className="map-footer"><span><i className="legend-dot critical" /> Active incidents</span><span><i className="legend-dot hospital" /> Hospitals</span><span><i className="legend-dot team" /> Rescue teams</span><span><i className="legend-dot vehicle" /> Emergency vehicles</span></div></section></div>
         <MissionOperationsWorkflow missions={missions} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission} onNavigate={navigateTo} />
         <AuditHistoryPanel missions={missions} events={auditEvents} total={auditTotal} offset={auditOffset} limit={10} loading={auditLoading} error={auditError} missionId={auditMissionId} onMissionChange={(missionId) => { setAuditMissionId(missionId); fetchAuditEvents(missionId, 0) }} onPageChange={(offset) => fetchAuditEvents(auditMissionId, offset)} onRefresh={() => fetchAuditEvents()} />
         <div className="lower-grid"><section className="panel"><PanelHeader eyebrow="MEDICAL NETWORK" title="Nearby Hospitals" action="View network" /><div className="compact-list">{hospitalsLoading && <span className="muted">Loading nearby hospitals...</span>}{hospitalsError && <span className="muted">{hospitalsError}</span>}{!hospitalsLoading && !hospitalsError && hospitals.map((hospital) => <article className="compact-row" key={hospital.hospital_id}><div className={`facility-icon ${hospital.emergency_available ? 'green' : 'amber'}`}><Icon>✚</Icon></div><div className="compact-main"><strong>{hospital.name}</strong><span>{hospital.emergency_available ? 'Emergency Available' : 'Emergency Unavailable'} · {hospital.available_beds} beds available</span></div><span className="distance">Nearest<br /><small>away</small></span></article>)}</div></section><section className="panel"><PanelHeader eyebrow="FIELD PERSONNEL" title="Rescue Teams" action="Manage teams" /><div className="compact-list">{teamsLoading && <span className="muted">Loading rescue teams...</span>}{teamsError && <span className="muted">{teamsError}</span>}{!teamsLoading && !teamsError && teams.map((team) => <article className="compact-row" key={team.team_id}><div className={`avatar ${team.availability === 'AVAILABLE' ? 'teal' : 'orange'}`}>{(team.name || 'Team').split(' ').map((part) => part[0]).join('').slice(0, 2)}</div><div className="compact-main"><strong>{team.name}</strong><span>{(team.specialization || ['General Response']).join(' · ')} · {team.members} members</span></div><span className={`availability ${team.availability === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{team.availability}</span></article>)}</div></section><section className="panel"><PanelHeader eyebrow="SUPPLY INVENTORY" title="Emergency Resources" action="View inventory" /><div className="inventory-allocation-controls"><label htmlFor="inventory-resource">Resource<select id="inventory-resource" value={selectedResourceId} onChange={(event) => { setSelectedResourceId(event.target.value); setInventoryAllocationError(''); setInventoryAllocationResult(null); setMissionAllocationError(''); setMissionAllocationResult(null) }}><option value="">Select a resource</option>{resources.map((resource) => <option value={resource.resource_id} key={resource.resource_id}>{resource.name} ({resource.available_quantity} available)</option>)}</select></label><label htmlFor="allocation-mission">Mission<select id="allocation-mission" value={selectedAllocationMissionId} onChange={(event) => { setSelectedAllocationMissionId(event.target.value); setMissionAllocationError(''); setMissionAllocationResult(null) }}><option value="">Select a mission</option>{missions.map((mission) => <option value={mission.mission_id} key={mission.mission_id}>{mission.mission_id} — {mission.disaster_id} — {mission.status}</option>)}</select></label><label htmlFor="inventory-quantity">Quantity<input id="inventory-quantity" type="number" min="1" max={selectedResource?.available_quantity} value={allocationQuantity} onChange={(event) => { setAllocationQuantity(event.target.value); setInventoryAllocationError(''); setInventoryAllocationResult(null); setMissionAllocationError(''); setMissionAllocationResult(null) }} /></label><button className="inventory-allocation-button" type="button" onClick={allocateResourceInventory} disabled={inventoryAllocationDisabled}>{inventoryAllocationLoading ? 'Allocating...' : 'Allocate inventory'}</button><button className="inventory-allocation-button" type="button" onClick={allocateResourceToMission} disabled={missionAllocationDisabled}>{missionAllocationLoading ? 'Allocating...' : 'Allocate to Mission'}</button></div>{inventoryAllocationError && <span className="inventory-feedback inventory-feedback-error">{inventoryAllocationError}</span>}{inventoryAllocationResult && <span className="inventory-feedback inventory-feedback-success">Allocated {inventoryAllocationResult.quantity} {inventoryAllocationResult.resourceName}.</span>}{missionAllocationError && <span className="inventory-feedback inventory-feedback-error">{missionAllocationError}</span>}{missionAllocationResult && <span className="inventory-feedback inventory-feedback-success">Allocated {missionAllocationResult.quantity} {selectedResource?.name || missionAllocationResult.resource_id} to {missionAllocationResult.mission_id}.</span>}<div className="resource-list">{resourcesLoading && <span className="muted">Loading emergency resources...</span>}{resourcesError && <span className="muted">{resourcesError}</span>}{!resourcesLoading && !resourcesError && resources.map((resource) => { const resourceType = (resource.resource_type || '').toUpperCase(); const tone = resourceType.includes('MEDICAL') ? 'red' : resourceType.includes('BLANKET') ? 'cyan' : 'blue'; const icon = resourceType.includes('MEDICAL') ? '✚' : resourceType.includes('WATER') ? '◒' : '▱'; return <article className="resource-row" key={resource.resource_id}><div className={`resource-icon ${tone}`}><Icon>{icon}</Icon></div><div><strong>{resource.name}</strong><span>{resource.resource_type}</span></div><b>{resource.available_quantity}</b></article>})}</div></section><section className="panel"><PanelHeader eyebrow="VEHICLE TRACKING" title="Emergency Vehicles" action="View fleet" /><div className="compact-list">{vehiclesLoading && <span className="muted">Loading emergency vehicles...</span>}{vehiclesError && <span className="muted">{vehiclesError}</span>}{!vehiclesLoading && !vehiclesError && vehicles.map((vehicle) => <article className="compact-row" key={vehicle.vehicle_id}><div className={`facility-icon ${vehicle.status === 'AVAILABLE' ? 'green' : 'amber'}`}><Icon>▣</Icon></div><div className="compact-main"><strong>{vehicle.registration_number}</strong><span>{vehicle.vehicle_type} · {vehicle.status} · Capacity: {vehicle.capacity} · Mission: {vehicle.assigned_mission_id || 'Unassigned'}</span></div><span className={`availability ${vehicle.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{vehicle.status}</span></article>)}</div></section></div>
         <section className="quick-actions"><div><span className="eyebrow">COMMAND CONSOLE</span><h2>Quick Actions</h2><p className="notice"><span className="pulse-dot" />{notice}</p></div><div className="action-buttons">{['Allocate Resource', 'Deploy Team', 'Find Nearest Hospital', 'Find Nearest Vehicle', 'Optimize Route', 'Calculate Risk Priority'].map((action, index) => <button type="button" className={`action-button action-${index}`} onClick={() => action === 'Allocate Resource' ? allocateResource() : action === 'Deploy Team' ? deployTeam() : action === 'Find Nearest Hospital' ? findNearestHospital() : action === 'Find Nearest Vehicle' ? findNearestVehicle() : action === 'Optimize Route' ? optimizeRoute() : action === 'Calculate Risk Priority' ? calculateRiskPriority() : handleAction(action)} disabled={(action === 'Deploy Team' && deployLoading) || (action === 'Find Nearest Hospital' && nearestHospitalLoading) || (action === 'Find Nearest Vehicle' && nearestVehicleLoading) || (action === 'Calculate Risk Priority' && riskLoading)} key={action}><span>{['＋', '↗', '✚', '▣', '⌁', '⚠'][index]}</span>{action}<b>→</b></button>)}</div>{nearestHospitalLoading && <span className="muted">Finding nearest hospital...</span>}{nearestHospitalError && <span className="muted">{nearestHospitalError}</span>}{nearestHospitalResult && !nearestHospitalLoading && !nearestHospitalError && <div><strong>Nearest Hospital Result</strong><div><span>Hospital: {nearestHospitalResult.name}</span><span>Available beds: {nearestHospitalResult.available_beds}</span><span>Available ICU: {nearestHospitalResult.available_icu}</span><span>Emergency availability: {nearestHospitalResult.emergency_available ? 'Available' : 'Unavailable'}</span></div></div>}{nearestVehicleLoading && <span className="muted">Finding nearest vehicle...</span>}{nearestVehicleError && <span className="muted">{nearestVehicleError}</span>}{nearestVehicleResult && !nearestVehicleLoading && !nearestVehicleError && <div><strong>Nearest Vehicle Result</strong><div><span>Registration number: {nearestVehicleResult.registration_number}</span><span>Vehicle type: {nearestVehicleResult.vehicle_type}</span><span>Status: {nearestVehicleResult.status}</span><span>Capacity: {nearestVehicleResult.capacity}</span><span>Assigned mission: {nearestVehicleResult.assigned_mission_id || "Unassigned"}</span></div></div>}{allocationLoading && <span className="muted">Allocating resources...</span>}{allocationError && <span className="muted">{allocationError}</span>}{allocationResult && !allocationLoading && !allocationError && <div><strong>Allocation Result</strong><div><span>Hospital: {allocationResult.recommended_hospital.name}</span><span>Rescue Team: {allocationResult.recommended_rescue_team.name}</span><span>Priority Score: {allocationResult.priority_score}</span><span>Estimated Distance: {allocationResult.estimated_distance_km} km</span></div><p>{allocationResult.reasoning}</p></div>}{routeLoading && <span className="muted">Optimizing route...</span>}{routeError && <span className="muted">{routeError}</span>}{routeResult && !routeLoading && !routeError && <div><strong>Route Result</strong><div><span>{routeResult.distance_km} km</span><span>{routeResult.estimated_duration_minutes} min</span><span>{Number(routeResult.route_risk_score).toFixed(2)}</span><span>{routeResult.route_status}</span></div><p>{routeResult.explanation}</p></div>}{riskLoading && <span className="muted">Calculating risk priority...</span>}{riskError && <span className="muted">{riskError}</span>}{riskResult && !riskLoading && !riskError && <div><strong>Risk Priority Result</strong><div><span>{riskResult.risk_score}</span><span>{riskResult.priority_level}</span></div><p>{riskResult.reasoning}</p></div>}</section>
         </section>
         <section id="hospital" className="page-section"><ModuleHeader moduleId="hospital" /><NearestHospital latitude={nearestHospitalLatitude} longitude={nearestHospitalLongitude} onLatitudeChange={setNearestHospitalLatitude} onLongitudeChange={setNearestHospitalLongitude} onFind={findNearestHospital} loading={nearestHospitalLoading} error={nearestHospitalError} result={nearestHospitalResult} /></section>
-        <section id="resources" className="page-section"><ModuleHeader moduleId="resources" /><RecommendedResources missions={missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status))} missionId={recommendationMissionId} quantity={recommendationQuantity} latitude={recommendationLatitude} longitude={recommendationLongitude} resourceType={recommendationType} onMissionChange={selectWorkflowMission} onQuantityChange={(value) => { setRecommendationQuantity(value); setRecommendationError(''); setRecommendedResources([]); setRecommendationContext(null) }} onLatitudeChange={setRecommendationLatitude} onLongitudeChange={setRecommendationLongitude} onResourceTypeChange={setRecommendationType} onRecommend={recommendResources} loading={recommendationLoading} operationInProgress={Boolean(readinessLoading || missionAllocationLoading || missionUpdatingId)} error={recommendationError} resources={recommendedResources} recommendationContext={recommendationContext} /><MissionResourceReadiness missions={missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status))} missionId={readinessMissionId} requirements={readinessRequirements} assessment={readinessAssessment} loading={readinessLoading} operationInProgress={Boolean(recommendationLoading || missionAllocationLoading || missionUpdatingId)} error={readinessError} onMissionChange={selectWorkflowMission} onRequirementChange={(type, field, value) => { setReadinessRequirements((current) => ({ ...current, [type]: { ...current[type], [field]: value } })); setReadinessAssessment(null); setReadinessError('') }} onAssess={assessMissionReadiness} /></section>
+        <section id="resources" className="page-section">
+          <ModuleHeader moduleId="resources" />
+          <RecommendedResources
+            missions={missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status))}
+            missionId={recommendationMissionId}
+            quantity={recommendationQuantity}
+            latitude={recommendationLatitude}
+            longitude={recommendationLongitude}
+            resourceType={recommendationType}
+            disasterId={recommendationDisasterId}
+            disasterType={recommendationDisasterType}
+            severity={recommendationSeverity}
+            onMissionChange={selectWorkflowMission}
+            onQuantityChange={(value) => { setRecommendationQuantity(value); setRecommendationError(''); setRecommendedResources([]); setRecommendationContext(null) }}
+            onLatitudeChange={setRecommendationLatitude}
+            onLongitudeChange={setRecommendationLongitude}
+            onResourceTypeChange={setRecommendationType}
+            onDisasterIdChange={setRecommendationDisasterId}
+            onDisasterTypeChange={setRecommendationDisasterType}
+            onSeverityChange={setRecommendationSeverity}
+            onRecommend={recommendResources}
+            loading={recommendationLoading}
+            operationInProgress={Boolean(readinessLoading || missionAllocationLoading || missionUpdatingId)}
+            error={recommendationError}
+            resources={recommendedResources}
+            recommendationContext={recommendationContext}
+          />
+          <MissionResourceReadiness missions={missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status))} missionId={readinessMissionId} requirements={readinessRequirements} assessment={readinessAssessment} loading={readinessLoading} operationInProgress={Boolean(recommendationLoading || missionAllocationLoading || missionUpdatingId)} error={readinessError} onMissionChange={selectWorkflowMission} onRequirementChange={(type, field, value) => { setReadinessRequirements((current) => ({ ...current, [type]: { ...current[type], [field]: value } })); setReadinessAssessment(null); setReadinessError('') }} onAssess={assessMissionReadiness} />
+        </section>
         <section id="route" className="page-section"><ModuleHeader moduleId="route" /><RescueRoutePlanning {...routePlanningForm} onChange={(field, value) => setRoutePlanningForm((currentForm) => ({ ...currentForm, [field]: value }))} onPlan={planRescueRoute} loading={routePlanningLoading} error={routePlanningError} result={routePlanningResult} /></section>
         <section id="teams" className="page-section"><ModuleHeader moduleId="teams" /><AvailableRescueTeams teams={teams} loading={teamsLoading} error={teamsError} onRefresh={fetchAvailableTeams} latitude={teamSearchLatitude} longitude={teamSearchLongitude} searched={teamSearchPerformed} onLatitudeChange={setTeamSearchLatitude} onLongitudeChange={setTeamSearchLongitude} /></section>
         <section id="deployment" className="page-section">
@@ -3704,7 +3927,7 @@ function App() {
               aiHandoffConfirmed={aiHandoffConfirmed}
               onAiHandoffConfirmationChange={setAiHandoffConfirmed}
             />
-            <MissionOperationsDetails mission={deploymentResult || missions.find((mission) => mission.mission_id === selectedAllocationMissionId)} selectedTeam={teams.find((team) => team.team_id === (deploymentResult?.team_id || missions.find((mission) => mission.mission_id === selectedAllocationMissionId)?.team_id))} hospitals={hospitals} vehicles={vehicles} routeResult={routePlanningResult || routeResult} allocations={missionAllocations} missionAllocationsLoading={missionAllocationsLoading} missionAllocationsError={missionAllocationsError} onStatusChange={updateMissionStatus} missionUpdatingId={missionUpdatingId} statusFeedback={missionStatusFeedback} onRelease={releaseResourceAllocation} onCancel={cancelResourceAllocation} releasingId={releasingAllocationId} cancellingId={cancellingAllocationId} />
+            <MissionOperationsDetails mission={selectedMission} selectedTeam={teams.find((team) => team.team_id === selectedMission?.team_id)} hospitals={hospitals} vehicles={vehicles} detectionLink={selectedDetectionLink} detectionLinksLoading={detectionMissionLinksLoading} detectionLinksError={detectionMissionLinksError} routeResult={routePlanningResult || routeResult} allocations={missionAllocations} missionAllocationsLoading={missionAllocationsLoading} missionAllocationsError={missionAllocationsError} onStatusChange={updateMissionStatus} missionUpdatingId={missionUpdatingId} statusFeedback={missionStatusFeedback} onRelease={releaseResourceAllocation} onCancel={cancelResourceAllocation} releasingId={releasingAllocationId} cancellingId={cancellingAllocationId} />
           </div>
         </section>
         <section id="tactical-copilot" className="page-section">
@@ -3737,7 +3960,6 @@ function App() {
             <div className="panel-header">
               <div><span className="eyebrow">VIDEO ANALYSIS</span><h2 id="video-tracking-title">Video Tracking</h2></div>
             </div>
-            <p className="video-tracking-disclaimer" role="note">Experimental generic object tracking. Detected labels are model predictions, not verified disaster classifications. Operator review is required.</p>
             <div className="video-tracking-controls">
               <label htmlFor="video-tracking-file">Video file
                 <input
@@ -3804,7 +4026,7 @@ function App() {
                 : <div className="video-tracking-table-wrap">
                   <table className="video-tracking-table" aria-label="Video tracking detections">
                     <thead>
-                      <tr><th scope="col">Class</th><th scope="col">Confidence</th><th scope="col">Frame</th><th scope="col">Track ID</th><th scope="col">Bounding box</th></tr>
+                      <tr><th scope="col">Class</th><th scope="col">Model confidence</th><th scope="col">Frame</th><th scope="col">Track ID</th><th scope="col">Bounding box</th></tr>
                     </thead>
                     <tbody>
                       {videoTrackingResult.detections.map((detection, index) => {
@@ -3836,20 +4058,21 @@ function App() {
                 coordinatesSupplied={objectDetectionCoordinatesSupplied}
                 disasterId={handoffDisasterId}
                 onDisasterIdChange={setHandoffDisasterId}
+                confirmedDisasterType={handoffDisasterType}
+                onConfirmedDisasterTypeChange={setHandoffDisasterType}
+                severity={handoffSeverity}
+                onSeverityChange={setHandoffSeverity}
+                existingMissionId={detectionMissionLinks.find((link) => link.detection?.detection_id === objectDetectionResult.incident_id)?.mission_id}
                 onPrepareMission={prepareDetectionMissionHandoff}
               />
               : <p className="muted">Run object detection on the uploaded asset to display an incident response. Image classification results are shown separately above.</p>}
           </section>
-          <DetectionHistoryPanel incidents={detectionHistory} loading={detectionHistoryLoading} error={detectionHistoryError} onRefresh={fetchDetectionHistory} />
+          <DetectionHistoryPanel incidents={detectionHistory} missionLinks={detectionMissionLinks} missionLinksLoading={detectionMissionLinksLoading} missionLinksError={detectionMissionLinksError} loading={detectionHistoryLoading} error={detectionHistoryError} onRefresh={() => Promise.all([fetchDetectionHistory(), fetchDetectionMissionLinks()])} />
           <DetectionHeatmapPanel features={detectionHeatmapFeatures} loading={detectionHeatmapLoading} error={detectionHeatmapError} onRefresh={fetchDetectionHeatmap} />
-          <TacticalCopilot
-            onApproveRecommendation={handleAiRecommendation}
-            approvalDisabled={deployLoading}
-          />
           <DisasterRiskAssessment form={riskForm} onChange={(field, value) => { setRiskForm((current) => ({ ...current, [field]: value })); setRiskResult(null); setRiskError('') }} onCalculate={calculateRiskPriority} loading={riskLoading} error={riskError} result={riskResult} />
           <section className="panel flood-prediction-notice" aria-labelledby="flood-prediction-title">
-            <div className="panel-header"><div><span className="eyebrow">BACKEND INTEGRATION</span><h2 id="flood-prediction-title">Flood Prediction</h2></div><span className="recommendation-status">Frontend pending</span></div>
-            <p>The flood prediction backend and model integration exist, but this dashboard does not yet have a validated prediction request workflow. No prediction is being generated here.</p>
+            <div className="panel-header"><div><span className="eyebrow">PREDICTION STATUS</span><h2 id="flood-prediction-title">Flood Prediction</h2></div><span className="recommendation-status">Temporarily unavailable</span></div>
+            <p>The API returns HTTP 503 until the original model preprocessing and feature contract are verified. No flood prediction is available or generated.</p>
           </section>
         </section>
         <WeatherIntelligenceWorkspace />
@@ -3857,7 +4080,13 @@ function App() {
         <section id="vehicles" className="page-section"><ModuleHeader moduleId="vehicles" /><NearestVehicleSearch latitude={nearestVehicleLatitude} longitude={nearestVehicleLongitude} onLatitudeChange={setNearestVehicleLatitude} onLongitudeChange={setNearestVehicleLongitude} onFind={findNearestVehicle} loading={nearestVehicleLoading} error={nearestVehicleError} result={nearestVehicleResult} /><EmergencyVehicleTracking vehicles={vehicles} loading={vehiclesLoading} error={vehiclesError} selectedVehicleId={selectedVehicleId} onVehicleChange={selectVehicle} latitude={vehicleLatitude} longitude={vehicleLongitude} onLatitudeChange={setVehicleLatitude} onLongitudeChange={setVehicleLongitude} status={vehicleStatus} onStatusChange={setVehicleStatus} onRefresh={fetchVehicles} onUpdateLocation={() => updateVehicle('location')} onUpdateStatus={() => updateVehicle('status')} updateLoading={vehicleUpdateLoading} success={vehicleUpdateSuccess} updateError={vehicleUpdateError} /></section>
         <section id="shelters" className="page-section"><ModuleHeader moduleId="shelters" /><EmergencyShelterManagement shelters={shelters} loading={sheltersLoading} error={sheltersError} selectedShelterId={selectedShelterId} onShelterChange={selectShelter} capacity={shelterCapacity} onCapacityChange={setShelterCapacity} nearestLatitude={shelterNearestLatitude} nearestLongitude={shelterNearestLongitude} onNearestLatitudeChange={setShelterNearestLatitude} onNearestLongitudeChange={setShelterNearestLongitude} nearestShelter={nearestShelter} nearestLoading={nearestShelterLoading} nearestError={nearestShelterError} onFindNearest={findNearestShelter} onRefresh={fetchShelters} onUpdateCapacity={updateShelterCapacity} updateLoading={shelterUpdateLoading} success={shelterUpdateSuccess} updateError={shelterUpdateError} /></section>
         <section id="allocation" className="page-section"><ModuleHeader moduleId="allocation" /><ResourceAllocationWorkspace resources={resources} missions={missions} selectedResourceId={selectedResourceId} allocationQuantity={allocationQuantity} onResourceChange={(resourceId) => { setSelectedResourceId(resourceId); setInventoryAllocationError(''); setMissionAllocationError('') }} onQuantityChange={setAllocationQuantity} onAllocateInventory={allocateResourceInventory} onAllocateMission={allocateResourceToMission} inventoryAllocationDisabled={inventoryAllocationDisabled} missionAllocationDisabled={missionAllocationDisabled} inventoryLoading={inventoryAllocationLoading} missionLoading={missionAllocationLoading} inventoryError={inventoryAllocationError} missionError={missionAllocationError} inventoryResult={inventoryAllocationResult} missionResult={missionAllocationResult} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission}><ResourceAllocationDashboard missions={missions} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission} allocations={missionAllocations} loading={missionAllocationsLoading} error={missionAllocationsError} onRefresh={() => fetchMissionAllocations(selectedAllocationMissionId)} onRelease={releaseResourceAllocation} onCancel={cancelResourceAllocation} releasingId={releasingAllocationId} cancellingId={cancellingAllocationId} releaseError={allocationReleaseError} cancellationError={allocationCancellationError} /></ResourceAllocationWorkspace></section>
-      </div><footer><span>GEOGUARDIAN AI <b>•</b> RESCUE MANAGEMENT MODULE</span><span>Local time: {currentClock} <i className="pulse-dot" /></span></footer>
+      </div>
+      <TacticalCopilotPage
+        hidden={activeModule !== 'tactical-copilot'}
+        onApproveRecommendation={handleAiRecommendation}
+        approvalDisabled={deployLoading}
+      />
+      <footer><span>GEOGUARDIAN AI <b>•</b> RESCUE MANAGEMENT MODULE</span><span>Local time: {currentClock} <i className="pulse-dot" /></span></footer>
       <section className="panel mission-allocation-history"><PanelHeader eyebrow="RESOURCE AUDIT" title="Mission Allocation History" />{allocationReleaseError && <span className="inventory-feedback inventory-feedback-error">{allocationReleaseError}</span>}{allocationCancellationError && <span className="inventory-feedback inventory-feedback-error">{allocationCancellationError}</span>}{!selectedAllocationMissionId && <span className="muted">Select a mission to view allocation history.</span>}{selectedAllocationMissionId && missionAllocationsLoading && <span className="muted">Loading mission allocations...</span>}{selectedAllocationMissionId && missionAllocationsError && <span className="muted">{missionAllocationsError}</span>}{selectedAllocationMissionId && !missionAllocationsLoading && !missionAllocationsError && missionAllocations.length === 0 && <span className="muted">No resource allocations for this mission.</span>}{selectedAllocationMissionId && !missionAllocationsLoading && !missionAllocationsError && missionAllocations.length > 0 && <div className="compact-list">{missionAllocations.map((allocation) => <article className="compact-row" key={allocation.allocation_id}><div className="compact-main"><strong>{allocation.allocation_id}</strong><span>{allocation.resource_id} · {allocation.quantity} units · {allocation.disaster_id}</span><span>{allocation.status} · {allocation.allocated_at}</span></div>{allocation.status === 'ALLOCATED' && <div className="allocation-actions"><button className="allocation-release-button" type="button" onClick={() => releaseResourceAllocation(allocation.allocation_id)} disabled={releasingAllocationId === allocation.allocation_id || cancellingAllocationId === allocation.allocation_id}>{releasingAllocationId === allocation.allocation_id ? 'Releasing...' : 'Release'}</button><button className="allocation-cancel-button" type="button" onClick={() => cancelResourceAllocation(allocation.allocation_id)} disabled={cancellingAllocationId === allocation.allocation_id || releasingAllocationId === allocation.allocation_id}>{cancellingAllocationId === allocation.allocation_id ? 'Cancelling...' : 'Cancel'}</button></div>}</article>)}</div>}</section>
       </div>
     </main>

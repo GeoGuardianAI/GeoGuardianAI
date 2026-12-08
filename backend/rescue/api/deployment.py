@@ -65,4 +65,10 @@ def deploy_team(request: TeamDeploymentRequest) -> Mission:
             vehicle_id=request.vehicle_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "The requested team or related resource does not exist or is not "
+                "available for deployment."
+            ),
+        ) from exc

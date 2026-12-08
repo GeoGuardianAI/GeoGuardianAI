@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from scripts.flood_prediction.predict import predict_flood
+from scripts.flood_prediction.predict import FLOOD_PREDICTION_UNAVAILABLE_DETAIL
 
 
 class FloodPredictionRequest(BaseModel):
@@ -25,11 +25,8 @@ router = APIRouter()
 
 
 @router.post("/predict-flood", tags=["Flood Prediction"])
-def predict_flood_endpoint(request: FloodPredictionRequest) -> dict:
-    try:
-        return predict_flood(request.model_dump())
-    except (ValueError, TypeError, RuntimeError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Flood prediction failed.",
-        ) from exc
+def predict_flood_endpoint(_request: FloodPredictionRequest) -> dict:
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=FLOOD_PREDICTION_UNAVAILABLE_DETAIL,
+    )

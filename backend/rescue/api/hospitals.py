@@ -18,7 +18,10 @@ def hospitals() -> list[Hospital]:
     "/nearest-hospital",
     response_model=Hospital,
     summary="Find the nearest hospital",
-    description="Return the nearest hospital to the provided latitude and longitude using the hospital service.",
+    description=(
+        "Return the nearest hospital marked emergency-available with remaining "
+        "bed or ICU capacity in the demo registry."
+    ),
 )
 def nearest_hospital(
     latitude: float = Query(
@@ -32,4 +35,7 @@ def nearest_hospital(
     try:
         return get_nearest_hospital(latitude, longitude)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail="No suitable hospital is available for the requested location.",
+        ) from exc

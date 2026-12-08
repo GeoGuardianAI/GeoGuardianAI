@@ -88,8 +88,31 @@ def get_hospitals() -> List[Hospital]:
     return _HOSPITALS
 
 
+def is_hospital_available(hospital: Hospital) -> bool:
+    """Return whether demo data marks the hospital open with remaining capacity."""
+    return hospital.emergency_available and (
+        hospital.available_beds > 0 or hospital.available_icu > 0
+    )
+
+
+def get_hospital(hospital_id: str) -> Hospital:
+    """Return a hospital by ID or raise if it is not in the demo registry."""
+    for hospital in _HOSPITALS:
+        if hospital.hospital_id == hospital_id:
+            return hospital
+    raise ValueError(f"Hospital '{hospital_id}' does not exist")
+
+
+def get_available_hospital(hospital_id: str) -> Hospital:
+    """Return a hospital only when its demo status and capacity allow dispatch."""
+    hospital = get_hospital(hospital_id)
+    if not is_hospital_available(hospital):
+        raise ValueError("Hospital is unavailable or has no remaining capacity")
+    return hospital
+
+
 def get_nearest_hospital(latitude: float, longitude: float) -> Hospital:
-    """Return the nearest Hospital to the given coordinates.
+    """Return the nearest hospital marked available with remaining capacity.
 
     Validates that `latitude` is between -90 and 90 and `longitude` is
     between -180 and 180. Computes geographic distance using the
@@ -102,7 +125,7 @@ def get_nearest_hospital(latitude: float, longitude: float) -> Hospital:
         longitude: Query longitude in decimal degrees.
 
     Raises:
-        ValueError: If latitude or longitude are out of their valid ranges.
+        ValueError: If coordinates are invalid or no suitable hospital exists.
 
     Returns:
         The nearest `Hospital` instance from the in-memory collection.
@@ -112,9 +135,16 @@ def get_nearest_hospital(latitude: float, longitude: float) -> Hospital:
     if not (-180.0 <= longitude <= 180.0):
         raise ValueError("longitude must be between -180 and 180")
 
-    # find the hospital with the minimum Haversine distance
+    suitable_hospitals = [
+        hospital for hospital in _HOSPITALS if is_hospital_available(hospital)
+    ]
+    if not suitable_hospitals:
+        raise ValueError("no suitable hospital available")
+
     nearest = min(
-        _HOSPITALS,
-        key=lambda h: haversine_km(latitude, longitude, h.latitude, h.longitude),
+        suitable_hospitals,
+        key=lambda hospital: haversine_km(
+            latitude, longitude, hospital.latitude, hospital.longitude
+        ),
     )
     return nearest

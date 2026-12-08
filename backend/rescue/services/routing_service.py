@@ -74,8 +74,9 @@ class MockRoutingService:
 
         status = "OK" if risk_score < 0.7 else "CAUTION"
         explanation = (
-            "Development/mock routing provider: using deterministic geographic "
-            "distance and average-speed approximation for planning estimates."
+            "Development/mock routing provider: deterministic Haversine straight-line "
+            "distance and fixed average-speed duration estimate; no road-network "
+            "routing or live traffic is used."
         )
 
         return RouteResponse(

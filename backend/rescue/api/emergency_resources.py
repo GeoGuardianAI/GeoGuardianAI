@@ -76,8 +76,15 @@ def allocate_resource_inventory(request: ResourceAllocationRequest) -> Emergency
         )
     except ValueError as exc:
         if str(exc) == "no suitable resource available":
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=404,
+                detail="no suitable resource available",
+            ) from exc
+        if "requested quantity exceeds available quantity" in str(exc):
+            detail = "requested quantity exceeds available quantity"
+        else:
+            detail = "The emergency resource request is invalid."
+        raise HTTPException(status_code=400, detail=detail) from exc
 
 
 @router.get(
@@ -126,7 +133,10 @@ def nearby_resources(
             latitude, longitude, resource_type
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail="no suitable resource available",
+        ) from exc
 
 
 @router.post(
@@ -146,9 +156,27 @@ def allocate_resource_to_mission_endpoint(
         )
     except ValueError as exc:
         message = str(exc)
-        if "does not exist" in message or message == "no suitable resource available":
-            raise HTTPException(status_code=404, detail=message) from exc
-        raise HTTPException(status_code=400, detail=message) from exc
+        if "does not exist" in message:
+            raise HTTPException(
+                status_code=404,
+                detail="The mission or emergency resource does not exist.",
+            ) from exc
+        if message == "no suitable resource available":
+            raise HTTPException(
+                status_code=404,
+                detail="no suitable resource available",
+            ) from exc
+        if "requested quantity exceeds available quantity" in message:
+            detail = "requested quantity exceeds available quantity"
+        elif "Invalid mission status transition" in message:
+            detail = "Invalid mission status transition."
+        elif "Cannot allocate resources to" in message:
+            detail = "Cannot allocate resources to a terminal mission."
+        elif "already released" in message:
+            detail = "The allocation is already released."
+        else:
+            detail = "The resource allocation request could not be completed."
+        raise HTTPException(status_code=400, detail=detail) from exc
 
 
 @router.post(
@@ -165,8 +193,17 @@ def release_resource_allocation_endpoint(
     except ValueError as exc:
         message = str(exc)
         if "does not exist" in message:
-            raise HTTPException(status_code=404, detail=message) from exc
-        raise HTTPException(status_code=400, detail=message) from exc
+            raise HTTPException(
+                status_code=404,
+                detail="The allocation or its resource does not exist.",
+            ) from exc
+        if "already released" in message:
+            detail = "The allocation is already released."
+        elif "cancelled" in message:
+            detail = "The allocation is cancelled and cannot be released."
+        else:
+            detail = "The resource allocation could not be released."
+        raise HTTPException(status_code=400, detail=detail) from exc
 
 
 @router.post(
@@ -177,11 +214,20 @@ def release_resource_allocation_endpoint(
 def cancel_resource_allocation_endpoint(
     request: CancelResourceAllocationRequest,
 ) -> ResourceAllocation:
-    """Cancel an allocation without restoring its inventory quantity."""
+    """Cancel an allocation and restore its inventory quantity."""
     try:
         return cancel_allocation(request.allocation_id)
     except ValueError as exc:
         message = str(exc)
         if "does not exist" in message:
-            raise HTTPException(status_code=404, detail=message) from exc
-        raise HTTPException(status_code=400, detail=message) from exc
+            raise HTTPException(
+                status_code=404,
+                detail="The allocation or its resource does not exist.",
+            ) from exc
+        if "already cancelled" in message:
+            detail = "The allocation is already cancelled."
+        elif "already released" in message:
+            detail = "The allocation is already released."
+        else:
+            detail = "The resource allocation could not be cancelled."
+        raise HTTPException(status_code=400, detail=detail) from exc

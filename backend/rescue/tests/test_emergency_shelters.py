@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from backend.rescue.main import app
 from backend.rescue.models.shelter import EmergencyShelter, ShelterStatus
+from backend.rescue.persistence import persist_state
 from backend.rescue.services import shelter_service
 
 
@@ -14,9 +15,22 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def restore_shelter_registry():
-    original = [shelter.model_copy(deep=True) for shelter in shelter_service._EMERGENCY_SHELTERS]
+    original_shelters = [
+        shelter.model_copy(deep=True) for shelter in shelter_service._SHELTERS
+    ]
+    original_emergency_shelters = [
+        shelter.model_copy(deep=True)
+        for shelter in shelter_service._EMERGENCY_SHELTERS
+    ]
     yield
-    shelter_service._EMERGENCY_SHELTERS = original
+    shelter_service._SHELTERS[:] = original_shelters
+    shelter_service._EMERGENCY_SHELTERS[:] = original_emergency_shelters
+    persist_state(
+        {
+            "shelters": original_shelters,
+            "emergency_shelters": original_emergency_shelters,
+        }
+    )
 
 
 def _base_kwargs() -> dict:
@@ -54,7 +68,9 @@ def test_available_capacity_cannot_exceed_capacity() -> None:
 def test_shelters_listing_returns_seeded_shelters() -> None:
     response = client.get("/shelters")
     assert response.status_code == 200
-    assert len(response.json()) == len(shelter_service._EMERGENCY_SHELTERS)
+    assert len(response.json()) == (
+        len(shelter_service._SHELTERS) + len(shelter_service._EMERGENCY_SHELTERS)
+    )
 
 
 def test_available_shelters_only_include_accepting_shelters_with_capacity() -> None:
