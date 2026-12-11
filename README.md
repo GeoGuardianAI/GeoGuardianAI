@@ -1,4 +1,4 @@
-# 🌍 GeoGuardian AI
+# GeoGuardian AI
 
 > **An Intelligent Geospatial Disaster Detection, Prediction & Emergency Response Platform**
 
@@ -22,7 +22,7 @@ GeoGuardian AI aims to solve these challenges using Artificial Intelligence.
 
 # Key Features
 
-### 🛰 Disaster Detection
+###  Disaster Detection
 - Satellite Image Analysis
 - Drone Video Analysis
 - YOLOv11 Object Detection
@@ -33,7 +33,7 @@ GeoGuardian AI aims to solve these challenges using Artificial Intelligence.
 
 ---
 
-### 🚑 Emergency Response
+###  Emergency Response
 
 - Smart Hospital Recommendation
 - Shelter Recommendation
@@ -43,7 +43,7 @@ GeoGuardian AI aims to solve these challenges using Artificial Intelligence.
 
 ---
 
-### 🤖 AI Intelligence
+###  AI Intelligence
 
 - RAG-based Disaster Assistant
 - Disaster Knowledge Base
@@ -53,7 +53,7 @@ GeoGuardian AI aims to solve these challenges using Artificial Intelligence.
 
 ---
 
-### 📈 Prediction & Analytics
+###  Prediction & Analytics
 
 - Flood Prediction
 - Wildfire Risk Prediction
@@ -65,7 +65,7 @@ GeoGuardian AI aims to solve these challenges using Artificial Intelligence.
 
 ---
 
-# 🏗 System Architecture
+#  System Architecture
 
 ```
                 Satellite Images
@@ -92,7 +92,7 @@ GeoGuardian AI aims to solve these challenges using Artificial Intelligence.
 
 ---
 
-# 💻 Tech Stack
+#  Tech Stack
 
 ## Frontend
 
@@ -132,7 +132,7 @@ GeoGuardian AI aims to solve these challenges using Artificial Intelligence.
 
 ---
 
-# 📂 Project Structure
+#  Project Structure
 
 ```
 GeoGuardianAI/
@@ -171,7 +171,7 @@ GeoGuardianAI/
 
 ---
 
-# 👥 Team Modules
+#  Team Modules
 
 | Member | Module |
 |---------|--------|
@@ -182,7 +182,7 @@ GeoGuardianAI/
 
 ---
 
-# 🔄 Development Workflow
+#  Development Workflow
 
 ```
 Feature Branch
@@ -218,7 +218,7 @@ Release to main
 
 ---
 
-# 🛠 Installation
+#  Installation
 
 ```bash
 git clone https://github.com/GeoGuardianAI/GeoGuardianAI.git
@@ -228,7 +228,7 @@ cd GeoGuardianAI
 
 ---
 
-# 📅 Project Roadmap
+#  Project Roadmap
 
 - Repository Setup
 - System Architecture
@@ -241,7 +241,7 @@ cd GeoGuardianAI
 
 ---
 
-# 🔮 Future Scope
+#  Future Scope
 
 - Real-time Drone Integration
 - IoT Sensor Network
@@ -253,7 +253,7 @@ cd GeoGuardianAI
 
 ---
 
-# 📜 License
+#  License
 
 This project is licensed under the MIT License.
 
