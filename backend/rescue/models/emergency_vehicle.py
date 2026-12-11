@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+MAX_GPS_ACCURACY_METERS = 1000.0
 
 
 class VehicleType(str, Enum):
@@ -27,12 +30,22 @@ class VehicleStatus(str, Enum):
     UNAVAILABLE = "UNAVAILABLE"
 
 
+class VehicleGpsSharingState(str, Enum):
+    """Last explicitly observed GPS sharing state, independent of freshness."""
+
+    SHARING = "SHARING"
+    STOPPED = "STOPPED"
+
+
 class EmergencyVehicle(BaseModel):
     """Represents an emergency vehicle with location and mission status."""
 
-    data_source: Literal["DEMO_SEED"] = Field(
+    data_source: Literal["DEMO_SEED", "OPERATOR_REGISTERED"] = Field(
         default="DEMO_SEED",
-        description="Deterministic demonstration seed; not verified operational data.",
+        description=(
+            "DEMO_SEED records are test data; OPERATOR_REGISTERED profiles are "
+            "operator-entered and are not independently verified."
+        ),
     )
     vehicle_id: str = Field(
         ...,
@@ -46,7 +59,7 @@ class EmergencyVehicle(BaseModel):
     )
     registration_number: str = Field(
         ...,
-        description="Demo registration-like identifier; not proof of official registration.",
+        description="Operator-entered identifier; not independently verified.",
     )
     vehicle_type: VehicleType = Field(
         ..., description="Operational category for the vehicle"
@@ -64,10 +77,32 @@ class EmergencyVehicle(BaseModel):
         le=180.0,
         description="Longitude in decimal degrees (-180 to 180)",
     )
+    location_accuracy_m: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=MAX_GPS_ACCURACY_METERS,
+        allow_inf_nan=False,
+        description="Accuracy reported with the latest device GPS location, in meters.",
+    )
+    location_recorded_at: datetime | None = Field(
+        default=None,
+        description="UTC timestamp recorded by the device for the latest GPS location.",
+    )
+    location_received_at: datetime | None = Field(
+        default=None,
+        description="UTC timestamp when the server received the latest location update.",
+    )
+    gps_sharing_state: VehicleGpsSharingState | None = Field(
+        default=None,
+        description="Last explicitly observed GPS sharing state; null means unknown.",
+    )
 
     status: VehicleStatus = Field(
         ...,
-        description="Seeded demo status; not verified real-world vehicle status.",
+        description=(
+            "Seeded or operator-entered status; not independently verified "
+            "real-world availability."
+        ),
     )
     capacity: int = Field(..., ge=0, description="Vehicle capacity (>= 0)")
     assigned_mission_id: str | None = Field(

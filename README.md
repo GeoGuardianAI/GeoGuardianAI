@@ -362,6 +362,12 @@ executed.
 
 ## Start the backend
 
+For Geoapify local development, copy the root `.env.example` to `.env` once and
+replace its placeholder with your key. The backend loads this project-root file
+automatically, including when started from another working directory; existing
+system environment variables take precedence. Keep the key out of frontend
+`VITE_` variables.
+
 For an isolated demo database, choose a new directory (the example uses
 `%LOCALAPPDATA%\GeoGuardianAI\demo`). Reuse it only when you intend to resume
 that demo's local records.
@@ -385,6 +391,8 @@ Run this from the repository root. The database variables keep demo writes out
 of the repository's existing SQLite files; `GEOGUARDIAN_VECTOR_DATABASE_PATH`
 isolates uploaded document chunks as well. If a selected demo directory already
 contains data you do not want changed, choose another directory instead.
+To start from another working directory, set `$projectRoot` to the absolute
+repository path and add `--app-dir "$projectRoot"` to the Uvicorn command.
 
 ## Start the frontend
 

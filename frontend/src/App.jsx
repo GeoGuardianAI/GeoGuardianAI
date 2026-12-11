@@ -1,9 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import 'leaflet/dist/leaflet.css'
-import { MapContainer, TileLayer, Marker, Popup, CircleMarker } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, Popup, CircleMarker, Pane, useMap } from 'react-leaflet'
 import TacticalCopilotPage from './pages/TacticalCopilotPage'
 import { apiUrl } from './apiConfig'
+import NearbyFacilitiesPanel from './NearbyFacilitiesPanel.jsx'
+import DriverGpsSharing from './DriverGpsSharing.jsx'
+import {
+  facilityAddressLabel,
+  facilityDisplayName,
+  facilityDistanceLabel,
+  facilitySourceLabel,
+  nearbyFacilityKey,
+  requestNearbyFacilities,
+} from './nearbyFacilities'
+import {
+  buildVehicleMapLocations,
+  describeVehicleGpsSharing,
+  formatVehicleAccuracy,
+  formatVehicleLocation,
+  formatVehicleLocationTime,
+  getVehicleFreshness,
+  hasGpsTelemetry,
+  normalizeVehicleList,
+  startVehiclePolling,
+} from './vehicleTracking'
 
 const missionStatusActions = {
   ASSIGNED: [
@@ -32,7 +53,6 @@ const navigationItems = [
   { id: 'teams', label: 'Available Rescue Teams', icon: '♙' },
   { id: 'deployment', label: 'Team Deployment', icon: '↗' },
   { id: 'vehicles', label: 'Vehicle Tracking', icon: '▣' },
-  { id: 'shelters', label: 'Shelter Management', icon: '⌂' },
   { id: 'allocation', label: 'Resource Allocation', icon: '＋' },
   { id: 'tactical-copilot', label: 'Tactical Copilot', icon: '✦' },
 ]
@@ -824,7 +844,6 @@ function ModuleHeader({ moduleId }) {
     teams: ['FIELD PERSONNEL', 'Review team readiness and current mission assignments.'],
     deployment: ['MISSION OPERATIONS', 'Assign a response team and coordinate the mission.'],
     vehicles: ['FLEET OPERATIONS', 'Monitor vehicle readiness, location, and mission status.'],
-    shelters: ['EVACUATION NETWORK', 'Coordinate shelter capacity and evacuation support.'],
     allocation: ['RESOURCE CONTROL', 'Recommend, allocate, release, or cancel mission resources.'],
     'tactical-copilot': ['AI-ASSISTED REVIEW', 'Review an advisory priority suggestion before operator-controlled deployment.'],
   }
@@ -1197,33 +1216,91 @@ function ResourceAllocationWorkspace({ resources, missions, selectedResourceId, 
 
 const vehicleStatuses = ['AVAILABLE', 'ASSIGNED', 'IN_TRANSIT', 'MAINTENANCE', 'UNAVAILABLE']
 
-function EmergencyVehicleTracking({ vehicles, loading, error, selectedVehicleId, onVehicleChange, latitude, longitude, onLatitudeChange, onLongitudeChange, status, onStatusChange, onRefresh, onUpdateLocation, onUpdateStatus, updateLoading, success, updateError }) {
+function VehicleFreshnessIndicator({ freshness }) {
+  const label = freshness === 'live' ? 'Live' : freshness === 'stale' ? 'Stale' : 'Offline'
+  return <span className={`vehicle-freshness vehicle-freshness-${freshness}`} aria-label={`GPS freshness: ${label}`}><i />{label}</span>
+}
+
+function vehicleProfileLabel(vehicle) {
+  if (vehicle.data_source === 'DEMO_SEED') return 'DEMO PROFILE · not for response'
+  if (vehicle.device_provisioned) return 'Operator profile · GPS device provisioned'
+  return 'Operator profile · unprovisioned'
+}
+
+function vehicleResponseEligibilityLabel(vehicle) {
+  return vehicle.eligible_for_response === true
+    ? 'Eligible for response'
+    : 'Not eligible for response'
+}
+
+function VehicleCompactList({ vehicles, loading, error, now }) {
+  return <div className="compact-list">
+    {loading && vehicles.length === 0 && <span className="muted">Loading emergency vehicles...</span>}
+    {error && <span className="inventory-feedback inventory-feedback-error" role="status">{vehicles.length > 0 ? 'Vehicle refresh failed; showing the last successful data.' : error}</span>}
+    {vehicles.map((vehicle) => {
+      const gpsTracked = hasGpsTelemetry(vehicle)
+      const freshness = getVehicleFreshness(vehicle, now)
+      return <article className="compact-row vehicle-dashboard-row" key={vehicle.vehicle_id}>
+        <div className={`facility-icon ${freshness === 'live' ? 'green' : 'amber'}`}><Icon>▣</Icon></div>
+        <div className="compact-main">
+          <strong>{vehicle.name || vehicle.registration_number || vehicle.vehicle_id}</strong>
+          <span>{vehicle.vehicle_type} · {vehicleProfileLabel(vehicle)} · {gpsTracked ? 'GPS telemetry' : 'seeded coordinates · not live'} · {formatVehicleLocation(vehicle)}</span>
+          <span>Last location update: {gpsTracked ? formatVehicleLocationTime(vehicle.location_received_at) : 'No GPS telemetry'} · GPS accuracy: {formatVehicleAccuracy(vehicle.location_accuracy_m)}</span>
+          <span>GPS sharing: {vehicle.gps_sharing_state || 'Unknown'} · {describeVehicleGpsSharing(vehicle, now)}</span>
+          <span>{vehicleResponseEligibilityLabel(vehicle)} · {vehicle.data_source === 'DEMO_SEED' ? `Demo status: ${vehicle.status}` : `Operator-entered status: ${vehicle.status}`}</span>
+        </div>
+        <div className="vehicle-dashboard-badges">
+          <VehicleFreshnessIndicator freshness={freshness} />
+          <span className={`availability ${vehicle.eligible_for_response && vehicle.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{vehicle.data_source === 'DEMO_SEED' ? `Demo: ${vehicle.status}` : vehicle.eligible_for_response ? vehicle.status : `Unprovisioned: ${vehicle.status}`}</span>
+        </div>
+      </article>
+    })}
+    {!loading && !error && vehicles.length === 0 && <span className="muted">No vehicle records are available.</span>}
+  </div>
+}
+
+function EmergencyVehicleTracking({ vehicles, loading, error, now, selectedVehicleId, onVehicleChange, status, onStatusChange, onRefresh, onUpdateStatus, updateLoading, success, updateError }) {
+  const selectedVehicle = vehicles.find((vehicle) => vehicle.vehicle_id === selectedVehicleId)
+
   return (
     <section className="panel vehicle-tracking-panel" aria-labelledby="vehicle-tracking-title">
       <div className="panel-header"><div><span className="eyebrow">FLEET OPERATIONS</span><h2 id="vehicle-tracking-title">Emergency Vehicle Tracking</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh vehicles'}</button></div>
-      {loading && <span className="muted">Loading emergency vehicles...</span>}
-      {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
-      {!loading && !error && vehicles.length === 0 && <span className="muted">No simulated vehicle records are loaded.</span>}
-      {!loading && !error && vehicles.length > 0 && <><div className="vehicle-tracking-list">{vehicles.map((vehicle) => <article className={`vehicle-tracking-card ${vehicle.vehicle_id === selectedVehicleId ? 'selected' : ''}`} key={vehicle.vehicle_id}><button type="button" className="vehicle-select-button" onClick={() => onVehicleChange(vehicle.vehicle_id)}><div><strong>{vehicle.name || vehicle.registration_number || vehicle.vehicle_id}</strong><span>{vehicle.vehicle_id} · {vehicle.vehicle_type}</span></div><span className={`availability ${vehicle.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{vehicle.status}</span></button><div className="vehicle-tracking-details"><span>LAT <b>{vehicle.latitude}</b></span><span>LON <b>{vehicle.longitude}</b></span><span>MISSION <b>{vehicle.current_mission_id || vehicle.assigned_mission_id || 'Unassigned'}</b></span></div></article>)}</div><div className="vehicle-update-form"><label htmlFor="vehicle-location-latitude">Latitude<input id="vehicle-location-latitude" type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => onLatitudeChange(event.target.value)} disabled={!selectedVehicleId} /></label><label htmlFor="vehicle-location-longitude">Longitude<input id="vehicle-location-longitude" type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => onLongitudeChange(event.target.value)} disabled={!selectedVehicleId} /></label><button className="inventory-allocation-button" type="button" onClick={onUpdateLocation} disabled={!selectedVehicleId || updateLoading}>{updateLoading ? 'Updating...' : 'Update location'}</button><label htmlFor="vehicle-status">Status<select id="vehicle-status" value={status} onChange={(event) => onStatusChange(event.target.value)} disabled={!selectedVehicleId}>{vehicleStatuses.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><button className="inventory-allocation-button" type="button" onClick={onUpdateStatus} disabled={!selectedVehicleId || updateLoading}>{updateLoading ? 'Updating...' : 'Update status'}</button></div></>}
+      {loading && vehicles.length === 0 && <span className="muted">Loading emergency vehicles...</span>}
+      {error && <span className="inventory-feedback inventory-feedback-error" role="status">{vehicles.length > 0 ? 'Vehicle refresh failed; showing the last successful data.' : error}</span>}
+      {vehicles.length > 0 && <>
+        <div className="vehicle-tracking-list">{vehicles.map((vehicle) => {
+          const gpsTracked = hasGpsTelemetry(vehicle)
+          const freshness = getVehicleFreshness(vehicle, now)
+          return <article className={`vehicle-tracking-card ${vehicle.vehicle_id === selectedVehicleId ? 'selected' : ''}`} key={vehicle.vehicle_id}>
+            <button type="button" className="vehicle-select-button" onClick={() => onVehicleChange(vehicle.vehicle_id)}>
+              <div><strong>{vehicle.name || vehicle.registration_number || vehicle.vehicle_id}</strong><span>{vehicle.vehicle_id} · {vehicle.vehicle_type}</span></div>
+              <span className={`availability ${vehicle.eligible_for_response && vehicle.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{vehicle.data_source === 'DEMO_SEED' ? `Demo: ${vehicle.status}` : vehicle.status}</span>
+            </button>
+            <div className="vehicle-card-badges">
+              <VehicleFreshnessIndicator freshness={freshness} />
+              <span className={`vehicle-record-source ${gpsTracked ? 'gps-tracked' : 'demo-seed'}`}>{vehicleProfileLabel(vehicle)}{gpsTracked ? ' · GPS location' : ' · not live'}</span>
+              <span className={`vehicle-record-source ${vehicle.eligible_for_response ? 'gps-tracked' : 'demo-seed'}`}>{vehicleResponseEligibilityLabel(vehicle)}</span>
+            </div>
+            <div className="vehicle-tracking-details">
+              <span>LOCATION <b>{formatVehicleLocation(vehicle)}</b><small>{gpsTracked ? 'Latest device GPS telemetry' : 'Seeded profile coordinates · not live'}</small></span>
+              <span>LAST LOCATION UPDATE <b>{gpsTracked ? formatVehicleLocationTime(vehicle.location_received_at) : 'No GPS telemetry'}</b></span>
+              <span>GPS ACCURACY <b>{formatVehicleAccuracy(vehicle.location_accuracy_m)}</b></span>
+              <span>GPS SHARING STATE <b>{vehicle.gps_sharing_state || 'Unknown'}</b><small>{describeVehicleGpsSharing(vehicle, now)}</small></span>
+              <span>MISSION <b>{vehicle.current_mission_id || vehicle.assigned_mission_id || 'Unassigned'}</b></span>
+              <span>RESPONSE ELIGIBILITY <b>{vehicleResponseEligibilityLabel(vehicle)}</b></span>
+            </div>
+          </article>
+        })}</div>
+        <div className="vehicle-update-form">
+          <label htmlFor="vehicle-status">{selectedVehicle?.data_source === 'DEMO_SEED' ? 'Demo status (not verified)' : 'Operator-entered status'}<select id="vehicle-status" value={status} onChange={(event) => onStatusChange(event.target.value)} disabled={!selectedVehicleId}>{vehicleStatuses.map((option) => <option value={option} key={option}>{option}</option>)}</select></label>
+          <button className="inventory-allocation-button" type="button" onClick={onUpdateStatus} disabled={!selectedVehicleId || updateLoading}>{updateLoading ? 'Updating...' : 'Update status'}</button>
+        </div>
+        <p className="muted">Seeded vehicle profiles and statuses are development data, not verified operational resources. GPS freshness is separate from vehicle status; telemetry does not change mission assignment.</p>
+      </>}
+      {!loading && !error && vehicles.length === 0 && <span className="muted">No vehicle records are available.</span>}
       {success && <span className="inventory-feedback inventory-feedback-success">{success}</span>}
       {updateError && <span className="inventory-feedback inventory-feedback-error">{updateError}</span>}
-      {!selectedVehicleId && !loading && vehicles.length > 0 && <span className="muted">Select a vehicle to update its location or status.</span>}
-    </section>
-  )
-}
-
-function EmergencyShelterManagement({ shelters, loading, error, selectedShelterId, onShelterChange, capacity, onCapacityChange, nearestLatitude, nearestLongitude, onNearestLatitudeChange, onNearestLongitudeChange, nearestShelter, nearestLoading, nearestError, onFindNearest, onRefresh, onUpdateCapacity, updateLoading, success, updateError }) {
-  return (
-    <section className="panel shelter-management-panel" aria-labelledby="shelter-management-title">
-      <div className="panel-header"><div><span className="eyebrow">EVACUATION NETWORK</span><h2 id="shelter-management-title">Emergency Shelter Management</h2></div><button className="inventory-allocation-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh shelters'}</button></div>
-      {loading && <span className="muted">Loading emergency shelters...</span>}
-      {error && <span className="inventory-feedback inventory-feedback-error">{error}</span>}
-      {!loading && !error && shelters.length === 0 && <span className="muted">No simulated shelter records are loaded.</span>}
-      {!loading && !error && shelters.length > 0 && <div className="shelter-list">{shelters.map((shelter) => <article className={`shelter-card ${shelter.shelter_id === selectedShelterId ? 'selected' : ''}`} key={shelter.shelter_id}><button type="button" className="shelter-select-button" onClick={() => onShelterChange(shelter.shelter_id)}><div><strong>{shelter.name}</strong><span>{shelter.shelter_id}</span></div><span className={`availability ${shelter.status === 'ACCEPTING_EVACUEES' || shelter.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{shelter.status}</span></button><div className="shelter-details"><span>LAT <b>{shelter.latitude}</b></span><span>LON <b>{shelter.longitude}</b></span><span>CAPACITY <b>{shelter.capacity}</b></span><span>AVAILABLE <b>{shelter.available_capacity}</b></span></div></article>)}</div>}
-      <div className="shelter-operations"><div className="shelter-operation-block"><span className="eyebrow">NEAREST SHELTER</span><form className="shelter-nearest-controls" onSubmit={(event) => { event.preventDefault(); onFindNearest() }}><label htmlFor="nearest-shelter-latitude">Latitude<input id="nearest-shelter-latitude" type="number" step="any" min="-90" max="90" value={nearestLatitude} onChange={(event) => onNearestLatitudeChange(event.target.value)} /></label><label htmlFor="nearest-shelter-longitude">Longitude<input id="nearest-shelter-longitude" type="number" step="any" min="-180" max="180" value={nearestLongitude} onChange={(event) => onNearestLongitudeChange(event.target.value)} /></label><button className="inventory-allocation-button" type="submit" disabled={nearestLoading}>{nearestLoading ? 'Searching...' : 'Find nearest shelter'}</button></form>{nearestLoading && <span className="muted">Searching available shelters...</span>}{nearestError && <span className="inventory-feedback inventory-feedback-error">{nearestError}</span>}{nearestShelter && !nearestLoading && !nearestError && <div className="nearest-shelter-result"><strong>{nearestShelter.name}</strong><span>{nearestShelter.shelter_id} · {Number(nearestShelter.distance_km).toFixed(1)} km away</span></div>}</div><div className="shelter-operation-block"><span className="eyebrow">CAPACITY CONTROL</span><div className="shelter-capacity-controls"><label htmlFor="shelter-selection">Shelter<select id="shelter-selection" value={selectedShelterId} onChange={(event) => onShelterChange(event.target.value)}><option value="">Select a shelter</option>{shelters.map((shelter) => <option value={shelter.shelter_id} key={shelter.shelter_id}>{shelter.shelter_id} · {shelter.name}</option>)}</select></label><label htmlFor="shelter-available-capacity">Available capacity<input id="shelter-available-capacity" type="number" min="0" value={capacity} onChange={(event) => onCapacityChange(event.target.value)} disabled={!selectedShelterId} /></label><button className="inventory-allocation-button" type="button" onClick={onUpdateCapacity} disabled={!selectedShelterId || updateLoading}>{updateLoading ? 'Updating...' : 'Update capacity'}</button></div></div></div>
-      {success && <span className="inventory-feedback inventory-feedback-success">{success}</span>}
-      {updateError && <span className="inventory-feedback inventory-feedback-error">{updateError}</span>}
-      {!selectedShelterId && !loading && shelters.length > 0 && <span className="muted">Select a shelter to update its available capacity.</span>}
+      {!selectedVehicleId && !loading && vehicles.length > 0 && <span className="muted">Select a vehicle to update its operational status.</span>}
     </section>
   )
 }
@@ -1353,7 +1430,28 @@ function DisasterRiskAssessment({ form, onChange, onCalculate, loading, error, r
   </section>
 }
 
-function EmergencyMap({ hospitals, vehicles, missions, teams, shelters }) {
+function MapViewport({ coordinates, zoom }) {
+  const map = useMap()
+  const latitude = coordinates?.[0]
+  const longitude = coordinates?.[1]
+
+  useEffect(() => {
+    if (
+      Number.isFinite(latitude)
+      && latitude >= -90
+      && latitude <= 90
+      && Number.isFinite(longitude)
+      && longitude >= -180
+      && longitude <= 180
+    ) {
+      map.setView([latitude, longitude], zoom)
+    }
+  }, [latitude, longitude, map, zoom])
+
+  return null
+}
+
+function EmergencyMap({ hospitals, vehicles, missions, teams, nearbyFacilities = [], focusCoordinates, now }) {
   const validPoint = (latitude, longitude) => (
     Number.isFinite(latitude)
     && Number.isFinite(longitude)
@@ -1382,39 +1480,96 @@ function EmergencyMap({ hospitals, vehicles, missions, teams, shelters }) {
       latitude: team.latitude,
       longitude: team.longitude,
     })),
-    ...(shelters || []).map((shelter) => ({
-      id: `shelter-${shelter.shelter_id}`,
-      name: shelter.name,
-      latitude: shelter.latitude,
-      longitude: shelter.longitude,
-      details: `Status: ${shelter.status} · Available capacity: ${shelter.available_capacity}`,
+    ...buildVehicleMapLocations(vehicles, now).map((vehicle) => ({
+      ...vehicle,
+      kind: 'vehicle',
     })),
-    ...(vehicles || []).map((vehicle) => ({
-      id: `vehicle-${vehicle.vehicle_id}`,
-      name: `${vehicle.name || vehicle.registration_number || vehicle.vehicle_id} · ${vehicle.status}`,
-      latitude: vehicle.latitude,
-      longitude: vehicle.longitude,
-      details: `Capacity: ${vehicle.capacity} · Mission: ${vehicle.current_mission_id || vehicle.assigned_mission_id || 'Unassigned'}`,
-    })),
+    ...(Array.isArray(nearbyFacilities)
+      ? nearbyFacilities.filter((facility) => facility && typeof facility === 'object')
+        .map((facility, index) => ({
+          id: nearbyFacilityKey(facility, index),
+          name: facilityDisplayName(facility.name),
+          latitude: facility.latitude,
+          longitude: facility.longitude,
+          kind: 'nearby-facility',
+          facilityType: facility.facility_type || 'Facility type unavailable',
+          distanceKm: facility.distance_km,
+          source: facilitySourceLabel(facility.source),
+          address: facilityAddressLabel(facility.address),
+        }))
+      : []),
   ].filter((location) => validPoint(location.latitude, location.longitude))
 
   if (locations.length === 0) {
-    return <div className="map-empty" role="status">No valid mission, hospital, team, or vehicle coordinates are currently available to map.</div>
+    return <div className="map-empty" role="status">No valid mission, facility, team, or vehicle coordinates are currently available to map.</div>
   }
+
+  const focusPoint = validPoint(focusCoordinates?.latitude, focusCoordinates?.longitude)
+    ? [focusCoordinates.latitude, focusCoordinates.longitude]
+    : null
 
   return (
     <MapContainer
-      center={[locations[0].latitude, locations[0].longitude]}
-      zoom={12}
+      center={focusPoint || [locations[0].latitude, locations[0].longitude]}
+      zoom={focusPoint ? 10 : 12}
       style={{ height: '400px', width: '100%' }}
     >
+      {focusPoint && <MapViewport coordinates={focusPoint} zoom={10} />}
       <TileLayer
         attribution='&copy; OpenStreetMap contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
-      {locations.map((location) => <Marker key={location.id} position={[location.latitude, location.longitude]}>
-        <Popup><strong>{location.name}</strong>{location.details && <div>{location.details}</div>}</Popup>
-      </Marker>)}
+      <Pane name="nearby-facility-markers" style={{ zIndex: 650 }}>
+        {locations.filter((location) => location.kind === 'nearby-facility').map((location) => (
+          <CircleMarker
+            key={location.id}
+            center={[location.latitude, location.longitude]}
+            radius={8}
+            pathOptions={{ color: '#56339a', fillColor: '#8055c9', fillOpacity: 0.9, weight: 2 }}
+          >
+            <Popup>
+              <strong>{location.name}</strong>
+              <div>{location.facilityType}</div>
+              <div>{facilityDistanceLabel(location.distanceKm)} away</div>
+              {location.address && <div>{location.address}</div>}
+              <div>Source: {location.source}</div>
+            </Popup>
+          </CircleMarker>
+        ))}
+      </Pane>
+      {locations.filter((location) => location.kind !== 'nearby-facility').map((location) => (
+        location.kind === 'vehicle'
+          ? <CircleMarker
+            key={location.id}
+            center={[location.latitude, location.longitude]}
+            radius={8}
+            pathOptions={location.gpsTracked
+              ? location.freshness === 'live'
+                ? { color: '#62e99b', fillColor: '#22b86a', fillOpacity: 0.95, weight: 2 }
+                : location.freshness === 'stale'
+                  ? { color: '#ffc15f', fillColor: '#d28a24', fillOpacity: 0.9, weight: 2 }
+                  : { color: '#9aa8b7', fillColor: '#647384', fillOpacity: 0.85, weight: 2 }
+              : { color: '#b8c2ce', fillColor: '#536170', fillOpacity: 0.55, weight: 2, dashArray: '3 3' }}
+          >
+            <Popup>
+              <strong>{location.name}</strong>
+              <div>{location.vehicleType}</div>
+              <div><VehicleFreshnessIndicator freshness={location.freshness} /></div>
+              <div>GPS sharing state: {location.gpsSharingState || 'Unknown'}</div>
+              <div>{location.gpsSharingDescription}</div>
+              <div>Location: {formatVehicleLocation({ latitude: location.latitude, longitude: location.longitude })}</div>
+              <div>{location.gpsTracked ? `GPS telemetry · ${location.dataSource === 'DEMO_SEED' ? 'demo profile' : 'operator-entered profile'}` : `${location.dataSource === 'DEMO_SEED' ? 'Demo' : 'Unprovisioned'} coordinates · not live`}</div>
+              <div>Last location update: {location.gpsTracked ? formatVehicleLocationTime(location.receivedAt) : 'No GPS telemetry'}</div>
+              <div>GPS accuracy: {formatVehicleAccuracy(location.accuracy)}</div>
+              <div>{location.dataSource === 'DEMO_SEED' ? 'Demo status' : 'Operator-entered status'} (unverified): {location.status}</div>
+              <div>{location.eligibleForResponse ? 'Eligible for response' : 'Not eligible for response'}</div>
+              <div>Mission: {location.missionId || 'Unassigned'}</div>
+            </Popup>
+          </CircleMarker>
+          : <Marker key={location.id} position={[location.latitude, location.longitude]}>
+            <Popup><strong>{location.name}</strong>{location.details && <div>{location.details}</div>}</Popup>
+          </Marker>
+      ))}
     </MapContainer>
   )
 }
@@ -1829,6 +1984,12 @@ function App() {
   const [nearestHospitalError, setNearestHospitalError] = useState('')
   const [nearestHospitalLatitude, setNearestHospitalLatitude] = useState('')
   const [nearestHospitalLongitude, setNearestHospitalLongitude] = useState('')
+  const [nearbyFacilityMissionId, setNearbyFacilityMissionId] = useState('')
+  const [nearbyFacilityRadius, setNearbyFacilityRadius] = useState('10')
+  const [nearbyFacilityResponse, setNearbyFacilityResponse] = useState(null)
+  const [nearbyFacilityLoading, setNearbyFacilityLoading] = useState(false)
+  const [nearbyFacilityError, setNearbyFacilityError] = useState('')
+  const [nearbyFacilitySearched, setNearbyFacilitySearched] = useState(false)
   const [teams, setTeams] = useState([])
   const [teamsLoading, setTeamsLoading] = useState(false)
   const [teamsError, setTeamsError] = useState('')
@@ -1841,35 +2002,21 @@ function App() {
   const [vehicles, setVehicles] = useState([])
   const [vehiclesLoading, setVehiclesLoading] = useState(true)
   const [vehiclesError, setVehiclesError] = useState('')
+  const [vehicleFreshnessNow, setVehicleFreshnessNow] = useState(() => Date.now())
   const [selectedVehicleId, setSelectedVehicleId] = useState('')
   const selectedVehicleIdRef = useRef('')
-  const [vehicleLatitude, setVehicleLatitude] = useState('')
-  const [vehicleLongitude, setVehicleLongitude] = useState('')
   const [vehicleStatus, setVehicleStatus] = useState('AVAILABLE')
   const [vehicleUpdateLoading, setVehicleUpdateLoading] = useState(false)
   const [vehicleUpdateSuccess, setVehicleUpdateSuccess] = useState('')
   const [vehicleUpdateError, setVehicleUpdateError] = useState('')
-  const [shelters, setShelters] = useState([])
-  const [sheltersLoading, setSheltersLoading] = useState(true)
-  const [sheltersError, setSheltersError] = useState('')
-  const [selectedShelterId, setSelectedShelterId] = useState('')
-  const selectedShelterIdRef = useRef('')
-  const [shelterCapacity, setShelterCapacity] = useState('')
-  const [shelterNearestLatitude, setShelterNearestLatitude] = useState('')
-  const [shelterNearestLongitude, setShelterNearestLongitude] = useState('')
-  const [nearestShelter, setNearestShelter] = useState(null)
-  const [nearestShelterLoading, setNearestShelterLoading] = useState(false)
-  const [nearestShelterError, setNearestShelterError] = useState('')
-  const [shelterUpdateLoading, setShelterUpdateLoading] = useState(false)
-  const [shelterUpdateSuccess, setShelterUpdateSuccess] = useState('')
-  const [shelterUpdateError, setShelterUpdateError] = useState('')
+  const vehicleRequestRef = useRef(null)
   const [nearestVehicleResult, setNearestVehicleResult] = useState(null)
   const [nearestVehicleLoading, setNearestVehicleLoading] = useState(false)
   const [nearestVehicleError, setNearestVehicleError] = useState('')
   const [nearestVehicleLatitude, setNearestVehicleLatitude] = useState('')
   const [nearestVehicleLongitude, setNearestVehicleLongitude] = useState('')
   const [missions, setMissions] = useState([])
-  const [, setMissionsLoading] = useState(true)
+  const [missionsLoading, setMissionsLoading] = useState(true)
   const [missionsError, setMissionsError] = useState('')
   const [missionRanking, setMissionRanking] = useState(null)
   const [missionRankingLoading, setMissionRankingLoading] = useState(true)
@@ -1991,28 +2138,36 @@ function App() {
     second: '2-digit',
     hour12: true,
   }).format(currentTime)
-  const requestVehicles = useCallback(async () => {
-    const response = await fetch(apiUrl('/vehicles'))
-    if (!response.ok) {
-      throw new Error(`Emergency vehicle request failed with status ${response.status}`)
-    }
+  const requestVehicles = useCallback(async (signal) => {
+    if (vehicleRequestRef.current) return vehicleRequestRef.current
+    const request = (async () => {
+      const response = await fetch(apiUrl('/vehicles'), { signal })
+      if (!response.ok) {
+        throw new Error(`Emergency vehicle request failed with status ${response.status}`)
+      }
 
-    const data = await response.json()
-    return Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : []
+      const data = await response.json()
+      return normalizeVehicleList(Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : [])
+    })()
+    const trackedRequest = request.finally(() => {
+      if (vehicleRequestRef.current === trackedRequest) vehicleRequestRef.current = null
+    })
+    vehicleRequestRef.current = trackedRequest
+    return trackedRequest
   }, [])
 
   const updateVehicles = useCallback((nextVehicles) => {
+    const normalizedVehicles = normalizeVehicleList(nextVehicles)
     const currentId = selectedVehicleIdRef.current
-    const nextSelectedVehicleId = currentId && nextVehicles.some((vehicle) => vehicle.vehicle_id === currentId)
+    const nextSelectedVehicleId = currentId && normalizedVehicles.some((vehicle) => vehicle.vehicle_id === currentId)
       ? currentId
-      : nextVehicles[0]?.vehicle_id || ''
+      : normalizedVehicles[0]?.vehicle_id || ''
+    const selectionChanged = currentId !== nextSelectedVehicleId
     selectedVehicleIdRef.current = nextSelectedVehicleId
-    setVehicles(nextVehicles)
+    setVehicles(normalizedVehicles)
     setSelectedVehicleId(nextSelectedVehicleId)
-    const selectedVehicle = nextVehicles.find((vehicle) => vehicle.vehicle_id === nextSelectedVehicleId)
-    if (selectedVehicle) {
-      setVehicleLatitude(String(selectedVehicle.latitude))
-      setVehicleLongitude(String(selectedVehicle.longitude))
+    const selectedVehicle = normalizedVehicles.find((vehicle) => vehicle.vehicle_id === nextSelectedVehicleId)
+    if (selectedVehicle && selectionChanged) {
       setVehicleStatus(selectedVehicle.status)
     }
   }, [])
@@ -2023,7 +2178,6 @@ function App() {
     try {
       updateVehicles(await requestVehicles())
     } catch (error) {
-      setVehicles([])
       setVehiclesError(error instanceof Error ? error.message : 'Unable to load emergency vehicles.')
     } finally {
       setVehiclesLoading(false)
@@ -2162,40 +2316,23 @@ function App() {
     }
   }
 
-  const requestShelters = useCallback(async () => {
-    const response = await fetch(apiUrl('/shelters'))
-    if (!response.ok) {
-      throw new Error(`Shelter request failed with status ${response.status}`)
-    }
+  const findNearbyFacilities = async () => {
+    const mission = missions.find((item) => item.mission_id === nearbyFacilityMissionId)
+    if (!mission) return
 
-    const data = await response.json()
-    return Array.isArray(data) ? data : Array.isArray(data.value) ? data.value : []
-  }, [])
-
-  const updateShelters = useCallback((nextShelters) => {
-    const currentId = selectedShelterIdRef.current
-    const nextSelectedShelterId = currentId && nextShelters.some((shelter) => shelter.shelter_id === currentId)
-      ? currentId
-      : nextShelters[0]?.shelter_id || ''
-    selectedShelterIdRef.current = nextSelectedShelterId
-    setShelters(nextShelters)
-    setSelectedShelterId(nextSelectedShelterId)
-    const selectedShelter = nextShelters.find((shelter) => shelter.shelter_id === nextSelectedShelterId)
-    if (selectedShelter) {
-      setShelterCapacity(String(selectedShelter.available_capacity))
-    }
-  }, [])
-
-  const fetchShelters = async () => {
-    setSheltersLoading(true)
-    setSheltersError('')
+    setNearbyFacilityLoading(true)
+    setNearbyFacilityError('')
+    setNearbyFacilityResponse(null)
+    setNearbyFacilitySearched(true)
     try {
-      updateShelters(await requestShelters())
+      const response = await requestNearbyFacilities(mission, nearbyFacilityRadius)
+      setNearbyFacilityResponse(response)
     } catch (error) {
-      setShelters([])
-      setSheltersError(error instanceof Error ? error.message : 'Unable to load emergency shelters.')
+      setNearbyFacilityError(
+        error instanceof Error ? error.message : 'Unable to search nearby Geoapify facilities.',
+      )
     } finally {
-      setSheltersLoading(false)
+      setNearbyFacilityLoading(false)
     }
   }
 
@@ -2244,23 +2381,10 @@ function App() {
       })
       .catch((error) => {
         if (!active) return
-        setVehicles([])
         setVehiclesError(error instanceof Error ? error.message : 'Unable to load emergency vehicles.')
       })
       .finally(() => {
         if (active) setVehiclesLoading(false)
-      })
-    requestShelters()
-      .then((nextShelters) => {
-        if (active) updateShelters(nextShelters)
-      })
-      .catch((error) => {
-        if (!active) return
-        setShelters([])
-        setSheltersError(error instanceof Error ? error.message : 'Unable to load emergency shelters.')
-      })
-      .finally(() => {
-        if (active) setSheltersLoading(false)
       })
     Promise.resolve().then(() => {
       if (!active) return
@@ -2269,7 +2393,25 @@ function App() {
       fetchDetectionMissionLinks()
     })
     return () => { active = false }
-  }, [requestShelters, requestVehicles, updateShelters, updateVehicles])
+  }, [requestVehicles, updateVehicles])
+
+  useEffect(() => {
+    if (activeModule !== 'overview' && activeModule !== 'facilities') return undefined
+
+    return startVehiclePolling({
+      load: (signal) => requestVehicles(signal),
+      onData: (nextVehicles) => {
+        updateVehicles(nextVehicles)
+        setVehiclesError('')
+        setVehiclesLoading(false)
+      },
+      onError: (error) => {
+        setVehiclesError(error instanceof Error ? error.message : 'Unable to refresh emergency vehicles.')
+        setVehiclesLoading(false)
+      },
+      onTick: setVehicleFreshnessNow,
+    })
+  }, [activeModule, requestVehicles, updateVehicles])
 
   useEffect(() => {
     let active = true
@@ -2357,23 +2499,10 @@ function App() {
     setSelectedVehicleId(vehicleId)
     const selectedVehicle = vehicles.find((vehicle) => vehicle.vehicle_id === vehicleId)
     if (selectedVehicle) {
-      setVehicleLatitude(String(selectedVehicle.latitude))
-      setVehicleLongitude(String(selectedVehicle.longitude))
       setVehicleStatus(selectedVehicle.status)
     }
     setVehicleUpdateSuccess('')
     setVehicleUpdateError('')
-  }
-
-  const selectShelter = (shelterId) => {
-    selectedShelterIdRef.current = shelterId
-    setSelectedShelterId(shelterId)
-    const selectedShelter = shelters.find((shelter) => shelter.shelter_id === shelterId)
-    if (selectedShelter) {
-      setShelterCapacity(String(selectedShelter.available_capacity))
-    }
-    setShelterUpdateSuccess('')
-    setShelterUpdateError('')
   }
 
   const clearQuickActionResults = () => {
@@ -2398,77 +2527,9 @@ function App() {
     setRiskLoading(false)
   }
 
-  const findNearestShelter = async () => {
-    const latitude = Number(shelterNearestLatitude)
-    const longitude = Number(shelterNearestLongitude)
-    if (!shelterNearestLatitude.trim() || !shelterNearestLongitude.trim() || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-      setNearestShelterError('Enter a valid latitude and longitude.')
-      setNearestShelter(null)
-      return
-    }
-
-    setNearestShelterLoading(true)
-    setNearestShelterError('')
-    try {
-      const response = await fetch(apiUrl(`/nearest-shelter?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`))
-      const data = await response.json().catch(() => null)
-      if (!response.ok) {
-        throw new Error(data?.detail || `Nearest shelter request failed with status ${response.status}`)
-      }
-      setNearestShelter(data)
-    } catch (error) {
-      setNearestShelter(null)
-      setNearestShelterError(error instanceof Error ? error.message : 'Unable to find the nearest shelter.')
-    } finally {
-      setNearestShelterLoading(false)
-    }
-  }
-
-  const updateShelterCapacity = async () => {
-    const capacity = Number(shelterCapacity)
-    const selectedShelter = shelters.find((shelter) => shelter.shelter_id === selectedShelterId)
-    if (!selectedShelter) {
-      setShelterUpdateError('Select a shelter first.')
-      return
-    }
-    if (!Number.isInteger(capacity) || capacity < 0 || capacity > selectedShelter.capacity) {
-      setShelterUpdateError(`Enter an available capacity from 0 to ${selectedShelter.capacity}.`)
-      return
-    }
-
-    setShelterUpdateLoading(true)
-    setShelterUpdateSuccess('')
-    setShelterUpdateError('')
-    try {
-      const response = await fetch(apiUrl(`/shelters/${encodeURIComponent(selectedShelterId)}/capacity`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ available_capacity: capacity }),
-      })
-      const data = await response.json().catch(() => null)
-      if (!response.ok) {
-        throw new Error(data?.detail || `Shelter capacity update failed with status ${response.status}`)
-      }
-      setShelterUpdateSuccess(`${data.name || data.shelter_id} capacity updated successfully.`)
-      await fetchShelters()
-    } catch (error) {
-      setShelterUpdateError(error instanceof Error ? error.message : 'Unable to update shelter capacity.')
-    } finally {
-      setShelterUpdateLoading(false)
-    }
-  }
-
-  const updateVehicle = async (operation) => {
-    const latitude = Number(vehicleLatitude)
-    const longitude = Number(vehicleLongitude)
-
+  const updateVehicleStatus = async () => {
     if (!selectedVehicleId) {
       setVehicleUpdateError('Select a vehicle first.')
-      return
-    }
-
-    if (operation === 'location' && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180)) {
-      setVehicleUpdateError('Enter a valid latitude and longitude.')
       return
     }
 
@@ -2477,21 +2538,21 @@ function App() {
     setVehicleUpdateError('')
 
     try {
-      const response = await fetch(apiUrl(`/vehicles/${encodeURIComponent(selectedVehicleId)}/${operation}`), {
+      const response = await fetch(apiUrl(`/vehicles/${encodeURIComponent(selectedVehicleId)}/status`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(operation === 'location' ? { latitude, longitude } : { status: vehicleStatus }),
+        body: JSON.stringify({ status: vehicleStatus }),
       })
       const data = await response.json().catch(() => null)
 
       if (!response.ok) {
-        throw new Error(data?.detail || `Vehicle ${operation} update failed with status ${response.status}`)
+        throw new Error(data?.detail || `Vehicle status update failed with status ${response.status}`)
       }
 
-      setVehicleUpdateSuccess(`${data.name || data.vehicle_id} ${operation} updated successfully.`)
+      setVehicleUpdateSuccess(`${data.name || data.vehicle_id} status updated successfully.`)
       await fetchVehicles()
     } catch (error) {
-      setVehicleUpdateError(error instanceof Error ? error.message : `Unable to update vehicle ${operation}.`)
+      setVehicleUpdateError(error instanceof Error ? error.message : 'Unable to update vehicle status.')
     } finally {
       setVehicleUpdateLoading(false)
     }
@@ -3769,7 +3830,6 @@ function App() {
       route: 'facilities',
       teams: 'missions',
       vehicles: 'facilities',
-      shelters: 'facilities',
     }
     setActiveModule(workspaceByModule[moduleId] || moduleId)
     setSidebarOpen(false)
@@ -3827,7 +3887,7 @@ function App() {
         </section>
         <nav className="module-nav" aria-label="Command center sections">{navigationItems.map((item) => <button key={item.id} type="button" className={activeModule === item.id ? 'active' : ''} aria-current={activeModule === item.id ? 'location' : undefined} onClick={() => navigateTo(item.id)}><Icon>{item.icon}</Icon><span>{item.label}</span></button>)}</nav>
         <RecentActivitySummary events={auditEvents} loading={auditLoading} error={auditError} onViewAll={() => navigateTo('audit')} />
-        <section className="panel overview-map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Response Locations" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} missions={missions} teams={teams} shelters={shelters} /></div><p className="recommendation-copy">Only records with valid coordinates are shown.</p></section>
+        <section className="panel overview-map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Response Locations" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} missions={missions} teams={teams} nearbyFacilities={nearbyFacilityResponse?.facilities || []} focusCoordinates={nearbyFacilityResponse?.origin} now={vehicleFreshnessNow} /></div><div className="map-footer vehicle-map-legend"><span><i className="legend-dot vehicle-live" /> Live GPS</span><span><i className="legend-dot vehicle-stale" /> Stale GPS</span><span><i className="legend-dot vehicle-offline" /> Offline GPS</span><span><i className="legend-dot vehicle-demo" /> Demo coordinates · not live</span><span><i className="legend-dot osm" /> Geoapify facilities</span></div><div className="vehicle-dashboard-summary"><h3>Vehicle GPS Status</h3><VehicleCompactList vehicles={vehicles} loading={vehiclesLoading} error={vehiclesError} now={vehicleFreshnessNow} /></div><p className="recommendation-copy">Seeded coordinates are visibly marked as demo and are never presented as live GPS.</p></section>
         <section id="audit" className="page-section audit-workspace">
           <div className="module-header"><div><span className="eyebrow">OPERATIONAL RECORD</span><h1>Audit History</h1><p>Review recorded mission and resource events.</p></div></div>
           <AuditHistoryPanel missions={missions} events={auditEvents} total={auditTotal} offset={auditOffset} limit={10} loading={auditLoading} error={auditError} missionId={auditMissionId} onMissionChange={(missionId) => { setAuditMissionId(missionId); fetchAuditEvents(missionId, 0) }} onPageChange={(offset) => fetchAuditEvents(auditMissionId, offset)} onRefresh={() => fetchAuditEvents()} />
@@ -3835,16 +3895,16 @@ function App() {
         <section id="dashboard" className="page-section dashboard-section"><section className="metrics-grid" aria-label="Local record summary">
           <MetricCard label="Active Missions" value={missionRankingLoading ? '—' : missionRankingError || missionsError ? 'Unavailable' : String(missions.filter((mission) => !['COMPLETED', 'CANCELLED'].includes(mission.status)).length)} icon="⌁" tone="red" />
           <MetricCard label="Available Teams" value={!teamSearchPerformed ? '—' : teamsLoading ? '—' : teamsError ? 'Unavailable' : String(teams.filter((team) => team.availability === 'AVAILABLE').length)} icon="♙" tone="teal" />
-          <MetricCard label="Available Vehicles" value={vehiclesLoading ? '—' : vehiclesError ? 'Unavailable' : String(vehicles.filter((vehicle) => vehicle.status === 'AVAILABLE').length)} icon="▣" tone="blue" />
+          <MetricCard label="Response-Eligible Vehicles" value={vehiclesLoading ? '—' : vehiclesError ? 'Unavailable' : String(vehicles.filter((vehicle) => vehicle.eligible_for_response === true && vehicle.status === 'AVAILABLE').length)} icon="▣" tone="blue" />
           <MetricCard label="Available Resources" value={resourcesLoading ? '—' : resourcesError ? 'Unavailable' : String(resources.reduce((total, resource) => total + (Number(resource.available_quantity) || 0), 0))} icon="◈" tone="amber" />
         </section>
-        <div className="command-grid"><MissionStatusPanel ranking={missionRanking} detectionMissionLinks={detectionMissionLinks} loading={missionRankingLoading} error={missionRankingError} updatingId={missionUpdatingId} operationInProgress={Boolean(missionAllocationLoading || releasingAllocationId || cancellingAllocationId)} feedback={missionStatusFeedback} onRefresh={() => Promise.all([fetchMissions(), fetchMissionRanking(), fetchDetectionMissionLinks()])} onStatusChange={updateMissionStatus} /><section className="panel map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Emergency Response Map" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} /></div><div className="map-footer"><span><i className="legend-dot critical" /> Active incidents</span><span><i className="legend-dot hospital" /> Hospitals</span><span><i className="legend-dot team" /> Rescue teams</span><span><i className="legend-dot vehicle" /> Emergency vehicles</span></div></section></div>
+        <div className="command-grid"><MissionStatusPanel ranking={missionRanking} detectionMissionLinks={detectionMissionLinks} loading={missionRankingLoading} error={missionRankingError} updatingId={missionUpdatingId} operationInProgress={Boolean(missionAllocationLoading || releasingAllocationId || cancellingAllocationId)} feedback={missionStatusFeedback} onRefresh={() => Promise.all([fetchMissions(), fetchMissionRanking(), fetchDetectionMissionLinks()])} onStatusChange={updateMissionStatus} /><section className="panel map-panel"><PanelHeader eyebrow="GEOSPATIAL VIEW" title="Emergency Response Map" /><div className="map-placeholder"><EmergencyMap hospitals={hospitals} vehicles={vehicles} nearbyFacilities={nearbyFacilityResponse?.facilities || []} focusCoordinates={nearbyFacilityResponse?.origin} now={vehicleFreshnessNow} /></div><div className="map-footer vehicle-map-legend"><span><i className="legend-dot critical" /> Active incidents</span><span><i className="legend-dot hospital" /> Hospitals</span><span><i className="legend-dot team" /> Rescue teams</span><span><i className="legend-dot vehicle-live" /> Live GPS</span><span><i className="legend-dot vehicle-demo" /> Demo · not live</span><span><i className="legend-dot osm" /> Geoapify facilities</span></div></section></div>
         <MissionOperationsWorkflow missions={missions} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission} onNavigate={navigateTo} />
         <AuditHistoryPanel missions={missions} events={auditEvents} total={auditTotal} offset={auditOffset} limit={10} loading={auditLoading} error={auditError} missionId={auditMissionId} onMissionChange={(missionId) => { setAuditMissionId(missionId); fetchAuditEvents(missionId, 0) }} onPageChange={(offset) => fetchAuditEvents(auditMissionId, offset)} onRefresh={() => fetchAuditEvents()} />
-        <div className="lower-grid"><section className="panel"><PanelHeader eyebrow="MEDICAL NETWORK" title="Nearby Hospitals" action="View network" /><div className="compact-list">{hospitalsLoading && <span className="muted">Loading nearby hospitals...</span>}{hospitalsError && <span className="muted">{hospitalsError}</span>}{!hospitalsLoading && !hospitalsError && hospitals.map((hospital) => <article className="compact-row" key={hospital.hospital_id}><div className={`facility-icon ${hospital.emergency_available ? 'green' : 'amber'}`}><Icon>✚</Icon></div><div className="compact-main"><strong>{hospital.name}</strong><span>{hospital.emergency_available ? 'Emergency Available' : 'Emergency Unavailable'} · {hospital.available_beds} beds available</span></div><span className="distance">Nearest<br /><small>away</small></span></article>)}</div></section><section className="panel"><PanelHeader eyebrow="FIELD PERSONNEL" title="Rescue Teams" action="Manage teams" /><div className="compact-list">{teamsLoading && <span className="muted">Loading rescue teams...</span>}{teamsError && <span className="muted">{teamsError}</span>}{!teamsLoading && !teamsError && teams.map((team) => <article className="compact-row" key={team.team_id}><div className={`avatar ${team.availability === 'AVAILABLE' ? 'teal' : 'orange'}`}>{(team.name || 'Team').split(' ').map((part) => part[0]).join('').slice(0, 2)}</div><div className="compact-main"><strong>{team.name}</strong><span>{(team.specialization || ['General Response']).join(' · ')} · {team.members} members</span></div><span className={`availability ${team.availability === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{team.availability}</span></article>)}</div></section><section className="panel"><PanelHeader eyebrow="SUPPLY INVENTORY" title="Emergency Resources" action="View inventory" /><div className="inventory-allocation-controls"><label htmlFor="inventory-resource">Resource<select id="inventory-resource" value={selectedResourceId} onChange={(event) => { setSelectedResourceId(event.target.value); setInventoryAllocationError(''); setInventoryAllocationResult(null); setMissionAllocationError(''); setMissionAllocationResult(null) }}><option value="">Select a resource</option>{resources.map((resource) => <option value={resource.resource_id} key={resource.resource_id}>{resource.name} ({resource.available_quantity} available)</option>)}</select></label><label htmlFor="allocation-mission">Mission<select id="allocation-mission" value={selectedAllocationMissionId} onChange={(event) => { setSelectedAllocationMissionId(event.target.value); setMissionAllocationError(''); setMissionAllocationResult(null) }}><option value="">Select a mission</option>{missions.map((mission) => <option value={mission.mission_id} key={mission.mission_id}>{mission.mission_id} — {mission.disaster_id} — {mission.status}</option>)}</select></label><label htmlFor="inventory-quantity">Quantity<input id="inventory-quantity" type="number" min="1" max={selectedResource?.available_quantity} value={allocationQuantity} onChange={(event) => { setAllocationQuantity(event.target.value); setInventoryAllocationError(''); setInventoryAllocationResult(null); setMissionAllocationError(''); setMissionAllocationResult(null) }} /></label><button className="inventory-allocation-button" type="button" onClick={allocateResourceInventory} disabled={inventoryAllocationDisabled}>{inventoryAllocationLoading ? 'Allocating...' : 'Allocate inventory'}</button><button className="inventory-allocation-button" type="button" onClick={allocateResourceToMission} disabled={missionAllocationDisabled}>{missionAllocationLoading ? 'Allocating...' : 'Allocate to Mission'}</button></div>{inventoryAllocationError && <span className="inventory-feedback inventory-feedback-error">{inventoryAllocationError}</span>}{inventoryAllocationResult && <span className="inventory-feedback inventory-feedback-success">Allocated {inventoryAllocationResult.quantity} {inventoryAllocationResult.resourceName}.</span>}{missionAllocationError && <span className="inventory-feedback inventory-feedback-error">{missionAllocationError}</span>}{missionAllocationResult && <span className="inventory-feedback inventory-feedback-success">Allocated {missionAllocationResult.quantity} {selectedResource?.name || missionAllocationResult.resource_id} to {missionAllocationResult.mission_id}.</span>}<div className="resource-list">{resourcesLoading && <span className="muted">Loading emergency resources...</span>}{resourcesError && <span className="muted">{resourcesError}</span>}{!resourcesLoading && !resourcesError && resources.map((resource) => { const resourceType = (resource.resource_type || '').toUpperCase(); const tone = resourceType.includes('MEDICAL') ? 'red' : resourceType.includes('BLANKET') ? 'cyan' : 'blue'; const icon = resourceType.includes('MEDICAL') ? '✚' : resourceType.includes('WATER') ? '◒' : '▱'; return <article className="resource-row" key={resource.resource_id}><div className={`resource-icon ${tone}`}><Icon>{icon}</Icon></div><div><strong>{resource.name}</strong><span>{resource.resource_type}</span></div><b>{resource.available_quantity}</b></article>})}</div></section><section className="panel"><PanelHeader eyebrow="VEHICLE TRACKING" title="Emergency Vehicles" action="View fleet" /><div className="compact-list">{vehiclesLoading && <span className="muted">Loading emergency vehicles...</span>}{vehiclesError && <span className="muted">{vehiclesError}</span>}{!vehiclesLoading && !vehiclesError && vehicles.map((vehicle) => <article className="compact-row" key={vehicle.vehicle_id}><div className={`facility-icon ${vehicle.status === 'AVAILABLE' ? 'green' : 'amber'}`}><Icon>▣</Icon></div><div className="compact-main"><strong>{vehicle.registration_number}</strong><span>{vehicle.vehicle_type} · {vehicle.status} · Capacity: {vehicle.capacity} · Mission: {vehicle.assigned_mission_id || 'Unassigned'}</span></div><span className={`availability ${vehicle.status === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{vehicle.status}</span></article>)}</div></section></div>
+        <div className="lower-grid"><section className="panel"><PanelHeader eyebrow="MEDICAL NETWORK" title="Nearby Hospitals" action="View network" /><div className="compact-list">{hospitalsLoading && <span className="muted">Loading nearby hospitals...</span>}{hospitalsError && <span className="muted">{hospitalsError}</span>}{!hospitalsLoading && !hospitalsError && hospitals.map((hospital) => <article className="compact-row" key={hospital.hospital_id}><div className={`facility-icon ${hospital.emergency_available ? 'green' : 'amber'}`}><Icon>✚</Icon></div><div className="compact-main"><strong>{hospital.name}</strong><span>{hospital.emergency_available ? 'Emergency Available' : 'Emergency Unavailable'} · {hospital.available_beds} beds available</span></div><span className="distance">Nearest<br /><small>away</small></span></article>)}</div></section><section className="panel"><PanelHeader eyebrow="FIELD PERSONNEL" title="Rescue Teams" action="Manage teams" /><div className="compact-list">{teamsLoading && <span className="muted">Loading rescue teams...</span>}{teamsError && <span className="muted">{teamsError}</span>}{!teamsLoading && !teamsError && teams.map((team) => <article className="compact-row" key={team.team_id}><div className={`avatar ${team.availability === 'AVAILABLE' ? 'teal' : 'orange'}`}>{(team.name || 'Team').split(' ').map((part) => part[0]).join('').slice(0, 2)}</div><div className="compact-main"><strong>{team.name}</strong><span>{(team.specialization || ['General Response']).join(' · ')} · {team.members} members</span></div><span className={`availability ${team.availability === 'AVAILABLE' ? 'available' : 'standby'}`}><i />{team.availability}</span></article>)}</div></section><section className="panel"><PanelHeader eyebrow="SUPPLY INVENTORY" title="Emergency Resources" action="View inventory" /><div className="inventory-allocation-controls"><label htmlFor="inventory-resource">Resource<select id="inventory-resource" value={selectedResourceId} onChange={(event) => { setSelectedResourceId(event.target.value); setInventoryAllocationError(''); setInventoryAllocationResult(null); setMissionAllocationError(''); setMissionAllocationResult(null) }}><option value="">Select a resource</option>{resources.map((resource) => <option value={resource.resource_id} key={resource.resource_id}>{resource.name} ({resource.available_quantity} available)</option>)}</select></label><label htmlFor="allocation-mission">Mission<select id="allocation-mission" value={selectedAllocationMissionId} onChange={(event) => { setSelectedAllocationMissionId(event.target.value); setMissionAllocationError(''); setMissionAllocationResult(null) }}><option value="">Select a mission</option>{missions.map((mission) => <option value={mission.mission_id} key={mission.mission_id}>{mission.mission_id} — {mission.disaster_id} — {mission.status}</option>)}</select></label><label htmlFor="inventory-quantity">Quantity<input id="inventory-quantity" type="number" min="1" max={selectedResource?.available_quantity} value={allocationQuantity} onChange={(event) => { setAllocationQuantity(event.target.value); setInventoryAllocationError(''); setInventoryAllocationResult(null); setMissionAllocationError(''); setMissionAllocationResult(null) }} /></label><button className="inventory-allocation-button" type="button" onClick={allocateResourceInventory} disabled={inventoryAllocationDisabled}>{inventoryAllocationLoading ? 'Allocating...' : 'Allocate inventory'}</button><button className="inventory-allocation-button" type="button" onClick={allocateResourceToMission} disabled={missionAllocationDisabled}>{missionAllocationLoading ? 'Allocating...' : 'Allocate to Mission'}</button></div>{inventoryAllocationError && <span className="inventory-feedback inventory-feedback-error">{inventoryAllocationError}</span>}{inventoryAllocationResult && <span className="inventory-feedback inventory-feedback-success">Allocated {inventoryAllocationResult.quantity} {inventoryAllocationResult.resourceName}.</span>}{missionAllocationError && <span className="inventory-feedback inventory-feedback-error">{missionAllocationError}</span>}{missionAllocationResult && <span className="inventory-feedback inventory-feedback-success">Allocated {missionAllocationResult.quantity} {selectedResource?.name || missionAllocationResult.resource_id} to {missionAllocationResult.mission_id}.</span>}<div className="resource-list">{resourcesLoading && <span className="muted">Loading emergency resources...</span>}{resourcesError && <span className="muted">{resourcesError}</span>}{!resourcesLoading && !resourcesError && resources.map((resource) => { const resourceType = (resource.resource_type || '').toUpperCase(); const tone = resourceType.includes('MEDICAL') ? 'red' : resourceType.includes('BLANKET') ? 'cyan' : 'blue'; const icon = resourceType.includes('MEDICAL') ? '✚' : resourceType.includes('WATER') ? '◒' : '▱'; return <article className="resource-row" key={resource.resource_id}><div className={`resource-icon ${tone}`}><Icon>{icon}</Icon></div><div><strong>{resource.name}</strong><span>{resource.resource_type}</span></div><b>{resource.available_quantity}</b></article>})}</div></section><section className="panel"><PanelHeader eyebrow="VEHICLE TRACKING" title="Emergency Vehicles" action="View fleet" /><div className="compact-list">{vehiclesLoading && <span className="muted">Loading emergency vehicles...</span>}{vehiclesError && <span className="muted">{vehiclesError}</span>}{!vehiclesLoading && !vehiclesError && vehicles.map((vehicle) => <article className="compact-row" key={vehicle.vehicle_id}><div className={`facility-icon ${vehicle.eligible_for_response && vehicle.status === 'AVAILABLE' && vehicle.data_source !== 'DEMO_SEED' ? 'green' : 'amber'}`}><Icon>▣</Icon></div><div className="compact-main"><strong>{vehicle.registration_number}</strong><span>{vehicle.vehicle_type} · {vehicle.data_source === 'DEMO_SEED' ? `DEMO PROFILE · status ${vehicle.status}` : `Operator profile · status ${vehicle.status}`} · {vehicle.eligible_for_response ? 'Eligible for response' : 'Not eligible for response'} · Mission: {vehicle.assigned_mission_id || 'Unassigned'}</span></div><span className={`availability ${vehicle.eligible_for_response && vehicle.status === 'AVAILABLE' && vehicle.data_source !== 'DEMO_SEED' ? 'available' : 'standby'}`}><i />{vehicle.data_source === 'DEMO_SEED' ? 'Demo' : vehicle.eligible_for_response ? vehicle.status : 'Unprovisioned'}</span></article>)}</div></section></div>
         <section className="quick-actions"><div><span className="eyebrow">COMMAND CONSOLE</span><h2>Quick Actions</h2><p className="notice"><span className="pulse-dot" />{notice}</p></div><div className="action-buttons">{['Allocate Resource', 'Deploy Team', 'Find Nearest Hospital', 'Find Nearest Vehicle', 'Optimize Route', 'Calculate Risk Priority'].map((action, index) => <button type="button" className={`action-button action-${index}`} onClick={() => action === 'Allocate Resource' ? allocateResource() : action === 'Deploy Team' ? deployTeam() : action === 'Find Nearest Hospital' ? findNearestHospital() : action === 'Find Nearest Vehicle' ? findNearestVehicle() : action === 'Optimize Route' ? optimizeRoute() : action === 'Calculate Risk Priority' ? calculateRiskPriority() : handleAction(action)} disabled={(action === 'Deploy Team' && deployLoading) || (action === 'Find Nearest Hospital' && nearestHospitalLoading) || (action === 'Find Nearest Vehicle' && nearestVehicleLoading) || (action === 'Calculate Risk Priority' && riskLoading)} key={action}><span>{['＋', '↗', '✚', '▣', '⌁', '⚠'][index]}</span>{action}<b>→</b></button>)}</div>{nearestHospitalLoading && <span className="muted">Finding nearest hospital...</span>}{nearestHospitalError && <span className="muted">{nearestHospitalError}</span>}{nearestHospitalResult && !nearestHospitalLoading && !nearestHospitalError && <div><strong>Nearest Hospital Result</strong><div><span>Hospital: {nearestHospitalResult.name}</span><span>Available beds: {nearestHospitalResult.available_beds}</span><span>Available ICU: {nearestHospitalResult.available_icu}</span><span>Emergency availability: {nearestHospitalResult.emergency_available ? 'Available' : 'Unavailable'}</span></div></div>}{nearestVehicleLoading && <span className="muted">Finding nearest vehicle...</span>}{nearestVehicleError && <span className="muted">{nearestVehicleError}</span>}{nearestVehicleResult && !nearestVehicleLoading && !nearestVehicleError && <div><strong>Nearest Vehicle Result</strong><div><span>Registration number: {nearestVehicleResult.registration_number}</span><span>Vehicle type: {nearestVehicleResult.vehicle_type}</span><span>Status: {nearestVehicleResult.status}</span><span>Capacity: {nearestVehicleResult.capacity}</span><span>Assigned mission: {nearestVehicleResult.assigned_mission_id || "Unassigned"}</span></div></div>}{allocationLoading && <span className="muted">Allocating resources...</span>}{allocationError && <span className="muted">{allocationError}</span>}{allocationResult && !allocationLoading && !allocationError && <div><strong>Allocation Result</strong><div><span>Hospital: {allocationResult.recommended_hospital.name}</span><span>Rescue Team: {allocationResult.recommended_rescue_team.name}</span><span>Priority Score: {allocationResult.priority_score}</span><span>Estimated Distance: {allocationResult.estimated_distance_km} km</span></div><p>{allocationResult.reasoning}</p></div>}{routeLoading && <span className="muted">Optimizing route...</span>}{routeError && <span className="muted">{routeError}</span>}{routeResult && !routeLoading && !routeError && <div><strong>Route Result</strong><div><span>{routeResult.distance_km} km</span><span>{routeResult.estimated_duration_minutes} min</span><span>{Number(routeResult.route_risk_score).toFixed(2)}</span><span>{routeResult.route_status}</span></div><p>{routeResult.explanation}</p></div>}{riskLoading && <span className="muted">Calculating risk priority...</span>}{riskError && <span className="muted">{riskError}</span>}{riskResult && !riskLoading && !riskError && <div><strong>Risk Priority Result</strong><div><span>{riskResult.risk_score}</span><span>{riskResult.priority_level}</span></div><p>{riskResult.reasoning}</p></div>}</section>
         </section>
-        <section id="hospital" className="page-section"><ModuleHeader moduleId="hospital" /><NearestHospital latitude={nearestHospitalLatitude} longitude={nearestHospitalLongitude} onLatitudeChange={setNearestHospitalLatitude} onLongitudeChange={setNearestHospitalLongitude} onFind={findNearestHospital} loading={nearestHospitalLoading} error={nearestHospitalError} result={nearestHospitalResult} /></section>
+        <section id="hospital" className="page-section"><ModuleHeader moduleId="hospital" /><NearestHospital latitude={nearestHospitalLatitude} longitude={nearestHospitalLongitude} onLatitudeChange={setNearestHospitalLatitude} onLongitudeChange={setNearestHospitalLongitude} onFind={findNearestHospital} loading={nearestHospitalLoading} error={nearestHospitalError} result={nearestHospitalResult} /><NearbyFacilitiesPanel missions={missions} missionsLoading={missionsLoading} missionsError={missionsError} selectedMissionId={nearbyFacilityMissionId} onMissionChange={(missionId) => { setNearbyFacilityMissionId(missionId); setNearbyFacilityResponse(null); setNearbyFacilityError(''); setNearbyFacilitySearched(false) }} radiusKm={nearbyFacilityRadius} onRadiusChange={(radiusKm) => { setNearbyFacilityRadius(radiusKm); setNearbyFacilityResponse(null); setNearbyFacilityError(''); setNearbyFacilitySearched(false) }} facilities={nearbyFacilityResponse?.facilities || []} response={nearbyFacilityResponse} loading={nearbyFacilityLoading} error={nearbyFacilityError} searched={nearbyFacilitySearched} onSearch={findNearbyFacilities} onViewMap={() => navigateTo('overview')} /></section>
         <section id="resources" className="page-section">
           <ModuleHeader moduleId="resources" />
           <RecommendedResources
@@ -4077,8 +4137,7 @@ function App() {
         </section>
         <WeatherIntelligenceWorkspace />
         <HistoricalAnalyticsWorkspace active={activeModule === 'historical-analytics'} />
-        <section id="vehicles" className="page-section"><ModuleHeader moduleId="vehicles" /><NearestVehicleSearch latitude={nearestVehicleLatitude} longitude={nearestVehicleLongitude} onLatitudeChange={setNearestVehicleLatitude} onLongitudeChange={setNearestVehicleLongitude} onFind={findNearestVehicle} loading={nearestVehicleLoading} error={nearestVehicleError} result={nearestVehicleResult} /><EmergencyVehicleTracking vehicles={vehicles} loading={vehiclesLoading} error={vehiclesError} selectedVehicleId={selectedVehicleId} onVehicleChange={selectVehicle} latitude={vehicleLatitude} longitude={vehicleLongitude} onLatitudeChange={setVehicleLatitude} onLongitudeChange={setVehicleLongitude} status={vehicleStatus} onStatusChange={setVehicleStatus} onRefresh={fetchVehicles} onUpdateLocation={() => updateVehicle('location')} onUpdateStatus={() => updateVehicle('status')} updateLoading={vehicleUpdateLoading} success={vehicleUpdateSuccess} updateError={vehicleUpdateError} /></section>
-        <section id="shelters" className="page-section"><ModuleHeader moduleId="shelters" /><EmergencyShelterManagement shelters={shelters} loading={sheltersLoading} error={sheltersError} selectedShelterId={selectedShelterId} onShelterChange={selectShelter} capacity={shelterCapacity} onCapacityChange={setShelterCapacity} nearestLatitude={shelterNearestLatitude} nearestLongitude={shelterNearestLongitude} onNearestLatitudeChange={setShelterNearestLatitude} onNearestLongitudeChange={setShelterNearestLongitude} nearestShelter={nearestShelter} nearestLoading={nearestShelterLoading} nearestError={nearestShelterError} onFindNearest={findNearestShelter} onRefresh={fetchShelters} onUpdateCapacity={updateShelterCapacity} updateLoading={shelterUpdateLoading} success={shelterUpdateSuccess} updateError={shelterUpdateError} /></section>
+        <section id="vehicles" className="page-section"><ModuleHeader moduleId="vehicles" /><DriverGpsSharing onStopRecorded={() => { setAuditMissionId(''); return fetchAuditEvents('', 0) }} /><NearestVehicleSearch latitude={nearestVehicleLatitude} longitude={nearestVehicleLongitude} onLatitudeChange={setNearestVehicleLatitude} onLongitudeChange={setNearestVehicleLongitude} onFind={findNearestVehicle} loading={nearestVehicleLoading} error={nearestVehicleError} result={nearestVehicleResult} /><EmergencyVehicleTracking vehicles={vehicles} loading={vehiclesLoading} error={vehiclesError} now={vehicleFreshnessNow} selectedVehicleId={selectedVehicleId} onVehicleChange={selectVehicle} status={vehicleStatus} onStatusChange={setVehicleStatus} onRefresh={fetchVehicles} onUpdateStatus={updateVehicleStatus} updateLoading={vehicleUpdateLoading} success={vehicleUpdateSuccess} updateError={vehicleUpdateError} /></section>
         <section id="allocation" className="page-section"><ModuleHeader moduleId="allocation" /><ResourceAllocationWorkspace resources={resources} missions={missions} selectedResourceId={selectedResourceId} allocationQuantity={allocationQuantity} onResourceChange={(resourceId) => { setSelectedResourceId(resourceId); setInventoryAllocationError(''); setMissionAllocationError('') }} onQuantityChange={setAllocationQuantity} onAllocateInventory={allocateResourceInventory} onAllocateMission={allocateResourceToMission} inventoryAllocationDisabled={inventoryAllocationDisabled} missionAllocationDisabled={missionAllocationDisabled} inventoryLoading={inventoryAllocationLoading} missionLoading={missionAllocationLoading} inventoryError={inventoryAllocationError} missionError={missionAllocationError} inventoryResult={inventoryAllocationResult} missionResult={missionAllocationResult} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission}><ResourceAllocationDashboard missions={missions} selectedMissionId={selectedAllocationMissionId} onMissionChange={selectWorkflowMission} allocations={missionAllocations} loading={missionAllocationsLoading} error={missionAllocationsError} onRefresh={() => fetchMissionAllocations(selectedAllocationMissionId)} onRelease={releaseResourceAllocation} onCancel={cancelResourceAllocation} releasingId={releasingAllocationId} cancellingId={cancellingAllocationId} releaseError={allocationReleaseError} cancellationError={allocationCancellationError} /></ResourceAllocationWorkspace></section>
       </div>
       <TacticalCopilotPage

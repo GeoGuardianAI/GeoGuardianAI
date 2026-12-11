@@ -172,11 +172,56 @@ worker. `:memory:` databases are process-local and cannot coordinate multiple
 workers at all. SQLite transaction guarantees for the critical paths do not
 remove this broader single-worker restriction.
 
+## Vehicle profile registration and GPS device provisioning
+
+The six built-in Bengaluru vehicles are retained as `DEMO_SEED` profiles for
+controlled development and regression testing. They are not verified real
+resources. By default, the backend excludes them from vehicle discovery and mission
+assignment and rejects provisioning or authorization of demo devices.
+`GEOGUARDIAN_ENABLE_DEMO_VEHICLE_OPERATIONS=true` is an explicit
+development/test override; do not enable it for operational deployments.
+
+Create a profile only from operator-supplied, verified fleet information. All
+profile fields are required; coordinates, status, and capacity are not
+fabricated. From the repository root, for example:
+
+```powershell
+python -m backend.rescue.vehicle_device_admin profile `
+  --vehicle-id "operator-ambulance-01" `
+  --name "<verified vehicle name>" `
+  --registration-number "<verified registration>" `
+  --vehicle-type "<verified vehicle type>" `
+  --latitude <verified-latitude> `
+  --longitude <verified-longitude> `
+  --status "<verified status>" `
+  --capacity <verified capacity>
+
+python -m backend.rescue.vehicle_device_admin register `
+  --vehicle-id "operator-ambulance-01" `
+  --label "assigned GPS device"
+```
+
+Replace every placeholder, including the example vehicle ID, with verified
+operator data. The `register`
+command prints a one-time device bearer credential; transfer it securely to
+the authorized driver and do not save it in source control or logs. Revoke a
+device with `python -m backend.rescue.vehicle_device_admin revoke --device-id
+<device-id>`. A registered profile is not response-eligible until it has an
+active device credential; revocation removes that eligibility. The
+`/vehicles` and `/available-vehicles` responses include additive
+`device_provisioned` and `eligible_for_response` flags. Vehicle status remains
+separate from GPS freshness and profile eligibility.
+
+The current CLI is a trusted local administration interface, not an
+authenticated remote operator workflow. Use HTTPS for deployed GPS telemetry
+and provision credentials only on a trusted host.
+
 ## Operational audit history
 
 Successful mission creation and status changes, detection-to-mission
 confirmation, resource allocation/release/cancellation and automatic
-settlement, and supported emergency-vehicle status/location changes are stored
+settlement, supported emergency-vehicle status/location changes, and
+authenticated GPS-sharing stops are stored
 in `operational_audit_events`. Events are appended in the same SQLite
 transaction as their operational changes wherever the service performs a
 transactional write. Failed operations do not create success events. The
@@ -185,8 +230,9 @@ read-only `GET /audit-events` endpoint supports `mission_id`, `disaster_id`,
 default 25), and `offset` (default 0). Results are newest first, with event ID
 as the deterministic tie-breaker.
 
-There is no authenticated operator identity in the current application, so
-events use `system/unspecified` as the actor. Event summaries contain operational
+There is no authenticated operator identity in the current application.
+Device-authenticated GPS events use `vehicle-device:{device_id}` as the actor;
+other events may use `system/unspecified`. Event summaries contain operational
 change details and related identifiers, not credentials or user-supplied
 payloads. This audit trail covers the successful operations listed above; it
 does not claim a human actor identity or capture reads and failed attempts.
@@ -217,9 +263,94 @@ that the module consumes an external live detection or prediction feed.
 | `POST /risk-priority` | `disaster_id`, `disaster_type`, coordinates, severity (1-5), affected population (non-negative integer), and optional `critical_infrastructure`. | `disaster_id`, `risk_score` (0-100), `priority_level`, and reasoning. Successful results are cached by disaster ID in process memory for ranking. |
 | `GET /audit-events` | Optional mission/disaster/event/time filters and pagination (`limit`, `offset`). | Newest-first audit page with `event_id`, event type, timestamp, actor, related IDs, and structured summary. |
 | `GET /available-team`, `GET /hospitals`, `GET /nearest-hospital` | Available-team and nearest-hospital lookups require coordinates. | Available team or hospital records, including their IDs. Nearest-hospital selection excludes records marked unavailable or with no remaining bed/ICU capacity. These are demo records, not live feeds. |
-| `GET /vehicles`, `GET /available-vehicles`, `GET /available-vehicle`, `GET /nearest-vehicle`, `POST /vehicles/{vehicle_id}/status`, `POST /vehicles/{vehicle_id}/location` | Vehicle lookup may filter by type or coordinates; updates require status or coordinates. | Vehicle records identified by `vehicle_id`; successful status/location updates are audited. |
+| `GET /vehicles`, `GET /available-vehicles`, `GET /available-vehicle`, `GET /nearest-vehicle`, `GET /vehicles/device`, `POST /vehicles/device/sharing/stop`, `POST /vehicles/{vehicle_id}/status`, `POST /vehicles/{vehicle_id}/location` | Vehicle lookup may filter by type or coordinates. `GET /vehicles/device` requires a device bearer credential and returns only its bound vehicle ID. GPS updates require that credential and `latitude`, `longitude`, `accuracy_m` (0-1000), and timezone-aware ISO 8601 `recorded_at`. The stop endpoint derives vehicle and device identity from the bearer credential and accepts no target ID. | Vehicle records include `location_accuracy_m`, `location_recorded_at`, server-set `location_received_at`, and `gps_sharing_state` (`SHARING`, `STOPPED`, or null when unknown). Accepted locations set `SHARING`; an authenticated stop sets `STOPPED` and records `VEHICLE_GPS_SHARING_STOPPED` once per state transition. |
 | `GET /shelters`, `GET /available-shelters`, `GET /nearest-shelter`, `POST /shelters/{shelter_id}/capacity` | Nearest lookup requires coordinates; capacity update requires `available_capacity`. | Both persisted shelter schemas are exposed with normalized `capacity`, `available_capacity`, and `status` fields; nearest lookup adds `distance_km`. Capacity updates do not exceed listed capacity. |
 | `POST /calculate-route` | Route request with origin and destination coordinates. | Deterministic route estimate including distance, duration, route-risk score, status, and explanation. |
+
+Vehicle GPS credentials are provisioned locally, not through an unauthenticated
+enrollment endpoint. From the repository root, run
+`python -m backend.rescue.vehicle_device_admin register --vehicle-id <vehicle-id>`
+and securely save the one-time bearer credential for the device. Revoke a
+credential with `python -m backend.rescue.vehicle_device_admin revoke
+--device-id <device-id>`. Only a SHA-256 hash of the high-entropy device secret
+is persisted; device timestamps more than five minutes in the future and
+out-of-order updates are rejected. The device must send
+`Authorization: Bearer <device-id>.<secret>` with each location update.
+Deploy the frontend and API over HTTPS; browser geolocation and bearer-token
+transmission require a secure context outside localhost development.
+
+### Retained OpenStreetMap Overpass provider
+
+The Overpass service remains available in `osm_facility_service.py` for
+rollback, but `GET /nearby-facilities` now uses Geoapify. The retained service
+queries Overpass for mapped hospitals, clinics, and shelters with a 10 km
+default radius and 50 km maximum. Its results include OSM type and ID, mapped
+name when present, facility type, representative coordinates, available
+`addr:*` tags, and Haversine distance.
+
+Set `GEOGUARDIAN_OVERPASS_URL` to use a different HTTP(S) Overpass endpoint; by
+default the service uses `https://overpass-api.de/api/interpreter`.
+`GEOGUARDIAN_OVERPASS_USER_AGENT` can optionally set an identifiable client
+User-Agent; include contact information when deploying a public client.
+Requests use connection/read timeouts, and successful results are cached in
+process memory for five minutes (up to 128 searches). Timeout, rate-limit,
+unavailable-service, and invalid-response errors are returned as structured
+service errors; it does not substitute seeded records.
+
+These are separate, mapped OSM records and do not alter or represent the
+internal hospital/shelter registries. OSM tags do not establish current
+operational status, bed or ICU capacity, occupancy, or contact details. The
+service does not assign facilities to missions. OSM data is © OpenStreetMap
+contributors and is available under the Open Database License (ODbL); see
+https://www.openstreetmap.org/copyright.
+
+### Geoapify nearby-facility endpoint
+
+`GET /nearby-facilities?latitude=12.9716&longitude=77.5946&radius_km=10`
+delegates to the Geoapify Places service. It searches using
+`healthcare.hospital`, `healthcare.clinic_or_praxis`, and
+`service.social_facility.shelter`, with a 10 km default radius and a 50 km
+maximum. It maps GeoJSON point coordinates, available names and documented
+address fields, and calculates distance locally. It does not infer operational
+status, capacity, occupancy, or contact details. Results use
+`source: "GEOAPIFY"` and Geoapify's `place_id` as `facility_id`; that ID is
+never treated as an OSM ID. Optional OSM identity fields are only populated
+when the provider actually supplies them. The Overpass service remains
+available for rollback, but there is no silent fallback to it or to seeded
+facility records.
+
+For local development, copy the root `.env.example` to the project root as
+`.env`, then replace the placeholder value for
+`GEOGUARDIAN_GEOAPIFY_API_KEY` with your own key. The backend loads that file
+from the project root regardless of the current working directory. Existing
+system or process environment values take precedence over `.env`. The root
+`.env` file is ignored by Git; never put the key in frontend configuration.
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+The Places request sends the key in Geoapify's documented `x-api-key` header.
+Only when the raw datasource has no non-empty `name:en`, the service may request
+Place Details using Geoapify's documented `apiKey` parameter. That optional
+lookup uses the provider's `name_international.en` value only; it does not
+translate or transliterate names. If no verified English value is available,
+the original provider name is retained and returned separately as
+`original_name`. Place Details results and unavailable-name results are cached
+separately from nearby searches. Do not commit or log the real key or keyed
+Place Details URL; it is not sent to frontend code.
+
+Requests use explicit connection and read timeouts. Successful results,
+including empty results, are cached in process memory for five minutes with a
+maximum of 128 entries. Missing or rejected keys, rate limits, timeouts,
+malformed responses, and provider failures raise structured service errors;
+the endpoint never substitutes seeded records. The API response attribution is
+`© Geoapify | © OpenStreetMap contributors`. Geoapify's [Terms and
+Conditions](https://www.geoapify.com/terms-and-conditions/) require OpenStreetMap
+attribution for all service use and Geoapify attribution for Free-plan use;
+the terms do not prescribe a single exact display phrase. See the
+[Geoapify Places API documentation](https://apidocs.geoapify.com/docs/places/)
+for the current category, request, response, and usage details.
 
 ### Detection producer contract
 

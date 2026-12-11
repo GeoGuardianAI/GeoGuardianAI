@@ -20,6 +20,7 @@ def create_audit_event(
     resource_id: str | None = None,
     vehicle_id: str | None = None,
     detection_id: str | None = None,
+    actor: str = "system/unspecified",
     summary: dict[str, str | int | float | bool | None],
 ) -> OperationalAuditEvent:
     """Build one event with a generated ID and a UTC timestamp."""
@@ -27,7 +28,7 @@ def create_audit_event(
         event_id=str(uuid4()),
         occurred_at=datetime.now(timezone.utc),
         event_type=event_type,
-        actor="system/unspecified",
+        actor=actor,
         mission_id=mission_id,
         disaster_id=disaster_id,
         resource_id=resource_id,

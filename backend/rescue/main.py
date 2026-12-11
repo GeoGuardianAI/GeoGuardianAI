@@ -5,9 +5,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_project_environment() -> None:
+    load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
+
+
+load_project_environment()
 
 from ai.api.chat import router as chat_router
 from ai.api.upload import router as document_upload_router
@@ -34,6 +44,7 @@ from backend.rescue.api.historical_analytics import (
 )
 from backend.rescue.api.hospitals import router as hospitals_router
 from backend.rescue.api.missions import router as missions_router
+from backend.rescue.api.nearby_facilities import router as nearby_facilities_router
 from backend.rescue.api.resources import router as resource_router
 from backend.rescue.api.risk_priority import router as risk_priority_router
 from backend.rescue.api.routes import router as routes_router
@@ -148,6 +159,7 @@ async def unexpected_exception_handler(
 
 app.include_router(hospitals_router)
 app.include_router(missions_router)
+app.include_router(nearby_facilities_router)
 app.include_router(audit_events_router)
 app.include_router(detection_integration_router)
 app.include_router(emergency_vehicles_router)

@@ -57,39 +57,37 @@ footer { color: #617c91; border-top: 1px solid rgba(56,244,255,.1); }
 .inventory-allocation-controls select, .inventory-allocation-controls input { width: 100%; min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
 .inventory-allocation-button { min-height: 32px; border: 1px solid rgba(56,244,255,.3); background: rgba(17,48,70,.95); color: var(--cyan); padding: 7px 10px; font: 10px 'DM Mono', monospace; }
 .inventory-allocation-button:hover:not(:disabled) { border-color: var(--cyan); box-shadow: 0 0 12px rgba(56,244,255,.2); }
-.inventory-allocation-button:disabled { cursor: not-allowed; opacity: .45; }
+.inventory-allocation-button:disabled { cursor: not-allowed; }
 .inventory-feedback { display: block; margin: 0 0 9px; font: 10px 'DM Mono', monospace; }
 .inventory-feedback-error { color: var(--red); }
 .inventory-feedback-success { color: var(--green); }
 .mission-allocation-history { margin: 0 clamp(20px, 4vw, 64px) 22px; }
 .allocation-release-button { flex: 0 0 auto; border: 1px solid rgba(255,184,77,.3); background: rgba(17,48,70,.95); color: var(--amber); padding: 7px 10px; font: 10px 'DM Mono', monospace; }
 .allocation-release-button:hover:not(:disabled) { border-color: var(--amber); box-shadow: 0 0 12px rgba(255,184,77,.2); }
-.allocation-release-button:disabled { cursor: not-allowed; opacity: .45; }
+.allocation-release-button:disabled { cursor: not-allowed; }
 .allocation-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 .allocation-cancel-button { border: 1px solid rgba(255,61,154,.3); background: rgba(17,48,70,.95); color: var(--red); padding: 7px 10px; font: 10px 'DM Mono', monospace; }
 .allocation-cancel-button:hover:not(:disabled) { border-color: var(--red); box-shadow: 0 0 12px rgba(255,61,154,.2); }
-.allocation-cancel-button:disabled { cursor: not-allowed; opacity: .45; }
+.allocation-cancel-button:disabled { cursor: not-allowed; }
 .recommendation-panel { margin-bottom: 22px; }
 .route-planning-panel { margin-bottom: 22px; }
 .nearest-hospital-panel { margin-bottom: 22px; }
 .available-teams-panel { margin-bottom: 22px; }
 .resource-allocation-dashboard { margin-bottom: 22px; }
 .vehicle-tracking-panel { margin-bottom: 22px; }
-.shelter-management-panel { margin-bottom: 22px; }
 .team-deployment-panel { margin-bottom: 22px; }
 .recommendation-copy { color: var(--muted); font-size: 11px; margin: -8px 0 16px; }
 .recommendation-status { color: var(--green); font: 9px 'DM Mono', monospace; text-transform: uppercase; }
 .recommendation-controls { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) auto; gap: 8px; align-items: end; margin-bottom: 12px; }
 .recommendation-controls label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .recommendation-controls input, .recommendation-controls select { width: 100%; min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
-.recommendation-controls input:disabled { opacity: .55; cursor: not-allowed; }
+.recommendation-controls input:disabled { cursor: not-allowed; }
 .readiness-controls { display: grid; gap: 12px; }
 .readiness-controls > label { display: grid; max-width: 360px; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .readiness-controls select, .readiness-requirement input[type="number"] { min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
 .readiness-requirements { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 7px; }
 .readiness-requirement { display: grid; grid-template-columns: auto 1fr 74px; align-items: center; gap: 8px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .readiness-requirement input[type="checkbox"] { accent-color: var(--cyan); }
-.readiness-requirement input[type="number"]:disabled { opacity: .45; }
 .readiness-controls > .inventory-allocation-button { justify-self: start; }
 .readiness-result { display: grid; gap: 6px; margin-top: 12px; padding: 10px; border-top: 1px solid rgba(56,244,255,.18); color: var(--muted); font: 9px 'DM Mono', monospace; }
 .readiness-result strong { color: var(--green); font-size: 10px; }
@@ -109,12 +107,12 @@ footer { color: #617c91; border-top: 1px solid rgba(56,244,255,.1); }
 .mission-workflow-stages li small { color: var(--muted); font-size: 9px; line-height: 1.4; }
 .workflow-stage-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px; }
 .workflow-stage-actions .text-button { white-space: nowrap; }
-.mission-workflow-stages button:disabled { cursor: not-allowed; opacity: .45; }
+.mission-workflow-stages button:disabled { cursor: not-allowed; }
 .recommended-resource-list { display: grid; gap: 0; }
 .recommended-resource { display: flex; align-items: center; gap: 12px; min-height: 59px; border-top: 1px solid rgba(56,244,255,.13); }
 .recommendation-rank { width: 25px; color: var(--cyan); font: 10px 'DM Mono', monospace; }
 .recommended-resource-meta { display: grid; min-width: 76px; justify-items: end; gap: 2px; }
-.recommended-resource-meta b { color: #deebeb; font: 20px 'Barlow Condensed'; }
+.recommended-resource-meta b { color: #263746; font: 20px 'Barlow Condensed'; }
 .recommended-resource-meta small { color: var(--muted); font: 8px 'DM Mono', monospace; text-transform: uppercase; }
 .route-planning-controls { display: grid; grid-template-columns: repeat(4, 1fr) 0.8fr 0.8fr auto; gap: 8px; align-items: end; margin-bottom: 12px; }
 .route-planning-controls label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
@@ -124,19 +122,19 @@ footer { color: #617c91; border-top: 1px solid rgba(56,244,255,.1); }
 .route-result-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 14px 0 10px; }
 .route-result-metrics div { display: grid; gap: 4px; }
 .route-result-metrics small { color: var(--muted); font: 8px 'DM Mono', monospace; }
-.route-result-metrics strong { color: #eafcff; font: 18px 'Barlow Condensed', sans-serif; }
+.route-result-metrics strong { color: #263746; font: 18px 'Barlow Condensed', sans-serif; }
 .route-planning-result p { color: var(--muted); font-size: 11px; line-height: 1.5; margin: 0; }
 .nearest-hospital-controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; margin-bottom: 12px; }
 .nearest-hospital-controls label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .nearest-hospital-controls input { width: 100%; min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
 .nearest-hospital-result { border-top: 1px solid rgba(56,244,255,.13); padding-top: 12px; }
 .nearest-hospital-heading { display: flex; align-items: center; gap: 11px; }
-.nearest-hospital-heading strong { display: block; color: #eafcff; font-size: 13px; }
+.nearest-hospital-heading strong { display: block; color: #263746; font-size: 13px; }
 .nearest-hospital-heading span { display: block; color: var(--cyan); font: 10px 'DM Mono', monospace; margin-top: 5px; }
 .hospital-detail-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
 .hospital-detail-grid div { display: grid; gap: 4px; }
 .hospital-detail-grid small { color: var(--muted); font: 8px 'DM Mono', monospace; text-transform: uppercase; }
-.hospital-detail-grid strong { color: #eafcff; font: 15px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
+.hospital-detail-grid strong { color: #263746; font: 15px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
 .available-team-list { display: grid; gap: 10px; }
 .available-team-card { border-top: 1px solid rgba(56,244,255,.13); padding-top: 12px; }
 .available-team-summary { display: flex; align-items: center; gap: 11px; }
@@ -144,7 +142,7 @@ footer { color: #617c91; border-top: 1px solid rgba(56,244,255,.1); }
 .available-team-details { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 2px 45px; }
 .available-team-details div { display: grid; gap: 4px; min-width: 0; }
 .available-team-details small { color: var(--muted); font: 8px 'DM Mono', monospace; text-transform: uppercase; }
-.available-team-details strong { color: #eafcff; font: 13px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
+.available-team-details strong { color: #263746; font: 13px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
 .allocation-dashboard-controls { display: grid; grid-template-columns: minmax(240px, 420px); gap: 8px; margin-bottom: 12px; }
 .allocation-dashboard-controls label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .allocation-dashboard-controls select { width: 100%; min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
@@ -153,7 +151,7 @@ footer { color: #617c91; border-top: 1px solid rgba(56,244,255,.1); }
 .allocation-dashboard-fields { display: grid; grid-template-columns: 1.1fr 1.1fr .55fr 1.1fr 1.5fr .8fr; gap: 12px; }
 .allocation-dashboard-fields div { display: grid; gap: 4px; min-width: 0; }
 .allocation-dashboard-fields small { color: var(--muted); font: 8px 'DM Mono', monospace; }
-.allocation-dashboard-fields strong { color: #eafcff; font: 13px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
+.allocation-dashboard-fields strong { color: #263746; font: 13px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
 .allocation-status { text-transform: uppercase; }
 .allocation-status.allocated { color: var(--cyan); }
 .allocation-status.released { color: var(--amber); }
@@ -165,53 +163,32 @@ footer { color: #617c91; border-top: 1px solid rgba(56,244,255,.1); }
 .vehicle-select-button { width: 100%; display: flex; align-items: center; gap: 12px; border: 0; background: none; color: var(--text); padding: 0; text-align: left; }
 .vehicle-select-button > div { min-width: 0; flex: 1; }
 .vehicle-select-button strong, .vehicle-select-button span { display: block; }
-.vehicle-select-button strong { color: #eafcff; font-size: 13px; }
+.vehicle-select-button strong { color: #263746; font-size: 13px; }
 .vehicle-select-button div span { color: var(--muted); font: 9px 'DM Mono', monospace; margin-top: 4px; }
 .vehicle-tracking-details { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 12px; margin: 10px 0 0 45px; color: var(--muted); font: 8px 'DM Mono', monospace; }
-.vehicle-tracking-details b { display: block; color: #eafcff; font: 13px 'Barlow Condensed', sans-serif; margin-top: 3px; overflow-wrap: anywhere; }
-.vehicle-update-form { display: grid; grid-template-columns: 1fr 1fr auto 1fr auto; gap: 8px; align-items: end; border-top: 1px solid rgba(56,244,255,.13); margin-top: 16px; padding-top: 14px; }
+.vehicle-tracking-details b { display: block; color: #263746; font: 13px 'Barlow Condensed', sans-serif; margin-top: 3px; overflow-wrap: anywhere; }
+.vehicle-update-form { display: grid; grid-template-columns: minmax(180px, 1fr) auto; max-width: 520px; gap: 8px; align-items: end; border-top: 1px solid rgba(56,244,255,.13); margin-top: 16px; padding-top: 14px; }
 .vehicle-update-form label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .vehicle-update-form input, .vehicle-update-form select { width: 100%; min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
-.vehicle-update-form input:disabled, .vehicle-update-form select:disabled { opacity: .45; }
-.shelter-list { display: grid; gap: 8px; }
-.shelter-card { border-top: 1px solid rgba(56,244,255,.13); padding: 10px 0 0; }
-.shelter-card.selected { border-left: 2px solid var(--cyan); padding-left: 10px; }
-.shelter-select-button { width: 100%; display: flex; align-items: center; gap: 12px; border: 0; background: none; color: var(--text); padding: 0; text-align: left; }
-.shelter-select-button > div { min-width: 0; flex: 1; }
-.shelter-select-button strong, .shelter-select-button span { display: block; }
-.shelter-select-button strong { color: #eafcff; font-size: 13px; }
-.shelter-select-button div span { color: var(--muted); font: 9px 'DM Mono', monospace; margin-top: 4px; }
-.shelter-details { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 10px 0 0 0; color: var(--muted); font: 8px 'DM Mono', monospace; }
-.shelter-details b { display: block; color: #eafcff; font: 13px 'Barlow Condensed', sans-serif; margin-top: 3px; overflow-wrap: anywhere; }
-.shelter-operations { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; border-top: 1px solid rgba(56,244,255,.13); margin-top: 16px; padding-top: 14px; }
-.shelter-operation-block { min-width: 0; }
-.shelter-nearest-controls, .shelter-capacity-controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; margin-top: 10px; }
-.shelter-capacity-controls { grid-template-columns: 1.2fr 1fr auto; }
-.shelter-nearest-controls label, .shelter-capacity-controls label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
-.shelter-nearest-controls input, .shelter-capacity-controls input, .shelter-capacity-controls select { width: 100%; min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
-.shelter-capacity-controls input:disabled { opacity: .45; }
-.nearest-shelter-result { display: grid; gap: 4px; margin-top: 10px; border-left: 2px solid var(--green); padding-left: 10px; }
-.nearest-shelter-result strong { color: #eafcff; font-size: 13px; }
-.nearest-shelter-result span { color: var(--cyan); font: 9px 'DM Mono', monospace; }
+.vehicle-update-form input:disabled, .vehicle-update-form select:disabled { cursor: not-allowed; }
 .team-deployment-form { display: grid; grid-template-columns: 1.35fr 1.15fr 1fr 1fr .8fr 1.25fr 1.25fr auto; gap: 8px; align-items: end; }
 .team-deployment-form label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .team-deployment-form input, .team-deployment-form select { width: 100%; min-height: 32px; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 7px 8px; font: 10px 'DM Mono', monospace; }
-.detection-handoff { display: grid; gap: 8px; margin: 4px 0 16px; padding: 14px; border: 1px solid rgba(56,244,255,.16); background: rgba(10,27,48,.42); }
-.detection-handoff h3 { margin: 0; color: #eafcff; font: 17px 'Barlow Condensed', sans-serif; }
+.detection-handoff { display: grid; gap: 8px; margin: 4px 0 16px; padding: 14px; border: 1px solid #dce6ec; border-radius: 8px; background: #f3f6f8; }
+.detection-handoff h3 { margin: 0; color: #263746; font: 17px 'Barlow Condensed', sans-serif; }
 .detection-handoff > .muted { margin: 0; }
 .detection-handoff > label { display: grid; gap: 5px; color: var(--muted); font: 9px 'DM Mono', monospace; }
 .detection-handoff textarea { width: 100%; resize: vertical; border: 1px solid rgba(56,244,255,.22); background: rgba(10,27,48,.88); color: var(--text); padding: 9px; font: 10px/1.5 'DM Mono', monospace; }
 .detection-handoff-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .detection-preview { margin-top: 4px; }
 .detection-preview > strong { color: var(--cyan); font: 10px 'DM Mono', monospace; }
-.detection-confirmation { display: flex !important; grid-template-columns: auto 1fr; align-items: center; gap: 8px !important; margin-top: 12px; color: #eafcff !important; line-height: 1.5; }
+.detection-handoff > .detection-confirmation { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: #263746; line-height: 1.5; }
 .detection-confirmation input { accent-color: var(--cyan); }
-.team-deployment-form input[readonly] { opacity: .72; }
 .deployment-result { border-top: 1px solid rgba(56,244,255,.13); margin-top: 14px; padding-top: 12px; }
 .deployment-result-grid { display: grid; grid-template-columns: 1.1fr 1fr 1.5fr .8fr .8fr; gap: 12px; margin-top: 12px; }
 .deployment-result-grid div { display: grid; gap: 4px; min-width: 0; }
 .deployment-result-grid small { color: var(--muted); font: 8px 'DM Mono', monospace; }
-.deployment-result-grid strong { color: #eafcff; font: 14px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
+.deployment-result-grid strong { color: #263746; font: 14px 'Barlow Condensed', sans-serif; overflow-wrap: anywhere; }
 .deployment-mission-count { margin-top: 12px; }
 @media (max-width: 720px) { .inventory-allocation-controls { grid-template-columns: 1fr 86px; }.inventory-allocation-button { grid-column: span 2; } }
 @media (max-width: 720px) { .recommendation-controls { grid-template-columns: 1fr 1fr; }.recommendation-controls label:nth-child(1), .recommendation-controls label:nth-child(5), .recommendation-controls .inventory-allocation-button { grid-column: span 2; } }
@@ -225,8 +202,6 @@ footer { color: #617c91; border-top: 1px solid rgba(56,244,255,.1); }
 @media (max-width: 720px) { .resource-allocation-dashboard .panel-header { align-items: flex-start; gap: 12px; }.allocation-dashboard-controls { grid-template-columns: 1fr; }.allocation-dashboard-fields { grid-template-columns: 1fr 1fr; gap: 10px; } }
 @media (max-width: 1050px) { .vehicle-update-form { grid-template-columns: 1fr 1fr; }.vehicle-update-form .inventory-allocation-button { grid-column: span 2; } }
 @media (max-width: 720px) { .vehicle-tracking-panel .panel-header { align-items: flex-start; gap: 12px; }.vehicle-tracking-details { grid-template-columns: 1fr 1fr; margin-left: 0; }.vehicle-update-form { grid-template-columns: 1fr 1fr; }.vehicle-update-form .inventory-allocation-button { grid-column: span 2; } }
-@media (max-width: 1050px) { .shelter-operations { grid-template-columns: 1fr; } }
-@media (max-width: 720px) { .shelter-management-panel .panel-header { align-items: flex-start; gap: 12px; }.shelter-details { grid-template-columns: 1fr 1fr; }.shelter-nearest-controls, .shelter-capacity-controls { grid-template-columns: 1fr 1fr; }.shelter-nearest-controls .inventory-allocation-button, .shelter-capacity-controls .inventory-allocation-button { grid-column: span 2; } }
 @media (max-width: 1200px) { .team-deployment-form { grid-template-columns: repeat(4, 1fr); }.team-deployment-form .inventory-allocation-button { grid-column: span 4; } }
 @media (max-width: 720px) { .team-deployment-panel .panel-header { align-items: flex-start; gap: 12px; }.team-deployment-form { grid-template-columns: 1fr 1fr; }.team-deployment-form label:first-child, .team-deployment-form label:nth-child(2), .team-deployment-form .inventory-allocation-button { grid-column: span 2; }.deployment-result-grid { grid-template-columns: 1fr 1fr; } }
 
@@ -266,7 +241,7 @@ body { margin: 0; background: #030711; font-family: 'DM Mono', monospace; }
 .inventory-allocation-button:hover:not(:disabled), .allocation-release-button:hover:not(:disabled), .allocation-cancel-button:hover:not(:disabled) { transform: translateY(-1px); }
 input, select { border-radius: 2px; }
 input:focus, select:focus { border-color: rgba(56, 244, 255, .72); box-shadow: 0 0 0 3px rgba(56, 244, 255, .08); outline: none; }
-.mission-row, .compact-row, .resource-row, .available-team-card, .allocation-dashboard-row, .vehicle-tracking-card, .shelter-card { border-top-color: var(--line-soft); }
+.mission-row, .compact-row, .resource-row, .available-team-card, .allocation-dashboard-row, .vehicle-tracking-card { border-top-color: var(--line-soft); }
 .mission-row:hover, .compact-row:hover, .resource-row:hover { background: rgba(56, 244, 255, .07); }
 .availability, .recommendation-status { font-weight: 500; letter-spacing: .3px; }
 .availability.available, .status-available, .allocation-status.released { color: var(--green); }
@@ -315,7 +290,7 @@ footer { max-width: 1500px; padding-top: 18px; }
 .dashboard-content { width: min(100%, 1500px); flex: 1; min-width: 0; }
 .sidebar-toggle, .sidebar-scrim { display: none; }
 .dashboard-content:not(.module-dashboard) .metrics-grid, .dashboard-content:not(.module-dashboard) > .command-grid, .dashboard-content:not(.module-dashboard) > .lower-grid, .dashboard-content:not(.module-dashboard) > .quick-actions { display: none; }
-.dashboard-content.module-dashboard > .recommendation-panel, .dashboard-content.module-dashboard > .nearest-hospital-panel, .dashboard-content.module-dashboard > .route-planning-panel, .dashboard-content.module-dashboard > .available-teams-panel, .dashboard-content.module-dashboard > .team-deployment-panel, .dashboard-content.module-dashboard > .vehicle-tracking-panel, .dashboard-content.module-dashboard > .shelter-management-panel, .dashboard-content.module-dashboard > .resource-allocation-dashboard { display: none; }
+.dashboard-content.module-dashboard > .recommendation-panel, .dashboard-content.module-dashboard > .nearest-hospital-panel, .dashboard-content.module-dashboard > .route-planning-panel, .dashboard-content.module-dashboard > .available-teams-panel, .dashboard-content.module-dashboard > .team-deployment-panel, .dashboard-content.module-dashboard > .vehicle-tracking-panel, .dashboard-content.module-dashboard > .resource-allocation-dashboard { display: none; }
 .app-shell:not(.module-dashboard) footer, .app-shell .mission-allocation-history { display: none; }
 .dashboard-content:not(.module-dashboard) > .welcome-row { display: none; }
 .dashboard-content.module-allocation > .resource-allocation-dashboard { display: none; }
@@ -402,7 +377,7 @@ footer { max-width: 1500px; padding-top: 18px; }
 .dashboard-section { margin-bottom: 28px; }
 .dashboard-content:not(.module-dashboard) .metrics-grid, .dashboard-content:not(.module-dashboard) > .command-grid, .dashboard-content:not(.module-dashboard) > .lower-grid, .dashboard-content:not(.module-dashboard) > .quick-actions { display: revert; }
 .dashboard-content:not(.module-dashboard) > .welcome-row { display: flex; }
-.dashboard-content.module-dashboard > .recommendation-panel, .dashboard-content.module-dashboard > .nearest-hospital-panel, .dashboard-content.module-dashboard > .route-planning-panel, .dashboard-content.module-dashboard > .available-teams-panel, .dashboard-content.module-dashboard > .team-deployment-panel, .dashboard-content.module-dashboard > .vehicle-tracking-panel, .dashboard-content.module-dashboard > .shelter-management-panel, .dashboard-content.module-dashboard > .resource-allocation-dashboard { display: block; }
+.dashboard-content.module-dashboard > .recommendation-panel, .dashboard-content.module-dashboard > .nearest-hospital-panel, .dashboard-content.module-dashboard > .route-planning-panel, .dashboard-content.module-dashboard > .available-teams-panel, .dashboard-content.module-dashboard > .team-deployment-panel, .dashboard-content.module-dashboard > .vehicle-tracking-panel, .dashboard-content.module-dashboard > .resource-allocation-dashboard { display: block; }
 .dashboard-content .mission-allocation-history { display: none; }
 .page-section .panel { margin-bottom: 0; }
 .metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 26px; }
@@ -441,9 +416,9 @@ footer { max-width: 1500px; padding-top: 18px; }
 .audit-history-controls select { width: 100%; padding: 9px; border: 1px solid var(--line); background: #07121e; color: var(--text); }
 .audit-event-row { display: grid; gap: 5px; padding: 11px 0; border-top: 1px solid rgba(28,53,58,.8); }
 .audit-event-row strong { color: var(--cyan); font: 10px 'DM Mono', monospace; }
-.audit-event-summary { color: #c2d3dc; font-size: 11px; overflow-wrap: anywhere; }
+.audit-event-summary { color: #526674; font-size: 11px; overflow-wrap: anywhere; }
 .audit-history-pagination { display: flex; align-items: center; justify-content: space-between; padding-top: 12px; }
-.audit-history-pagination button:disabled { cursor: not-allowed; opacity: .45; }
+.audit-history-pagination button:disabled { cursor: not-allowed; }
 
 /* Light, task-focused workspace layout */
 :root {
@@ -451,8 +426,8 @@ footer { max-width: 1500px; padding-top: 18px; }
   --panel: #ffffff;
   --line: #dce6ec;
   --line-soft: #e5edf1;
-  --muted: #627482;
-  --text: #183247;
+  --muted: #667085;
+  --text: #263746;
   --text-bright: #17364b;
   --cyan: #167f7b;
   --green: #23734e;
@@ -513,12 +488,25 @@ body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', sans-
 .inventory-allocation-button { border: 1px solid #176e69; border-radius: 6px; background: #1d7d77; color: #fff; }
 .inventory-allocation-button:hover:not(:disabled) { background: #176d68; }
 .text-button { color: #176e69; }
-input, select, textarea { border-color: #cfdde4 !important; border-radius: 6px !important; background: #fff !important; color: #183247 !important; }
+input, select, textarea { border-color: #cfdde4 !important; border-radius: 6px !important; background: #fff !important; color: #263746 !important; }
+input::placeholder, textarea::placeholder { color: #667085; opacity: 1; }
+input:disabled, select:disabled, textarea:disabled { opacity: 1; background: #f3f6f8 !important; color: #667085 !important; -webkit-text-fill-color: #667085; cursor: not-allowed; }
+button:disabled { opacity: 1; cursor: not-allowed; }
+.inventory-allocation-button:disabled, .allocation-release-button:disabled, .allocation-cancel-button:disabled, .mission-workflow-stages button:disabled { border-color: #d0d5dd; background: #f3f6f8; color: #667085; box-shadow: none; text-shadow: none; }
+.team-deployment-form input[readonly] { background: #f3f6f8 !important; color: #667085 !important; -webkit-text-fill-color: #667085; }
+.mission-eta strong, .distance, .resource-row b, .map-center strong { color: #263746; }
+.available-team-details small, .allocation-dashboard-fields small, .vehicle-tracking-details,
+.vehicle-tracking-details small, .vehicle-select-button div span { color: #667085; }
 input:focus, select:focus, textarea:focus { border-color: #56a8a2 !important; box-shadow: 0 0 0 3px rgba(22,127,123,.1) !important; }
+.brand-lockup em, .eyebrow, .text-button, .metric-trend, .metric-copy strong,
+.panel-header h2, .quick-actions h2, .availability, .map-center,
+.row-arrow:hover, .text-button:hover { text-shadow: none; }
 .map-placeholder { border: 1px solid var(--line); border-radius: 8px; background: #f8fbfc; }
+.app-shell .leaflet-popup-content-wrapper, .app-shell .leaflet-popup-tip { background: #fff; }
+.app-shell .leaflet-popup-content, .app-shell .leaflet-popup-content strong { color: #263746; }
 .map-footer { color: var(--muted); }
 .map-empty { color: var(--muted); }
-.mission-row, .compact-row, .resource-row, .available-team-card, .allocation-dashboard-row, .vehicle-tracking-card, .shelter-card, .audit-event-row { border-color: var(--line-soft); }
+.mission-row, .compact-row, .resource-row, .available-team-card, .allocation-dashboard-row, .vehicle-tracking-card, .audit-event-row { border-color: var(--line-soft); }
 .mission-row:hover, .compact-row:hover, .resource-row:hover { background: #f7fafb; }
 .mission-main strong, .compact-main strong, .resource-row strong, .audit-event-row strong { color: #17364b; }
 .mission-rank-badge { border-color: #d2e8e4; background: #eef7f5; color: #267c77; }
@@ -547,7 +535,6 @@ input:focus, select:focus, textarea:focus { border-color: #56a8a2 !important; bo
 .recent-activity-row { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .recent-activity-row strong { display: block; color: #17364b; }
 .recent-activity-row .muted { display: inline-block; }
-.audit-event-summary { color: #526674; }
 .audit-history-controls select { background: #fff; color: var(--text); }
 .page-section { margin: 0 0 20px; }
 .module-header { border-color: var(--line); }
@@ -568,7 +555,6 @@ input:focus, select:focus, textarea:focus { border-color: #56a8a2 !important; bo
 .dashboard-content > #deployment,
 .dashboard-content > #tactical-copilot,
 .dashboard-content > #vehicles,
-.dashboard-content > #shelters,
 .dashboard-content > #allocation,
 .dashboard-content > #audit,
 .dashboard-content > #weather,
@@ -612,8 +598,7 @@ input:focus, select:focus, textarea:focus { border-color: #56a8a2 !important; bo
 
 .workspace-facilities > #hospital,
 .workspace-facilities > #route,
-.workspace-facilities > #vehicles,
-.workspace-facilities > #shelters { display: block; }
+.workspace-facilities > #vehicles { display: block; }
 
 .workspace-analysis > .image-analysis-panel,
 .workspace-analysis > #tactical-copilot { display: block; }
@@ -890,22 +875,80 @@ footer { color: var(--muted); border-color: var(--line); }
 
 .workspace-facilities .vehicle-select-button strong,
 .workspace-facilities .vehicle-tracking-details b,
-.workspace-facilities .shelter-select-button strong,
-.workspace-facilities .shelter-details b,
 .workspace-facilities .nearest-hospital-heading strong,
 .workspace-facilities .nearest-hospital-result > strong,
 .workspace-facilities .hospital-detail-grid strong,
-.workspace-facilities .nearest-shelter-result strong,
 .workspace-facilities .route-result-metrics strong { color: #17364b; }
 
 .workspace-facilities .vehicle-select-button div span,
 .workspace-facilities .vehicle-tracking-details,
-.workspace-facilities .shelter-select-button div span,
-.workspace-facilities .shelter-details,
 .workspace-facilities .nearest-hospital-heading span,
 .workspace-facilities .nearest-hospital-result span,
 .workspace-facilities .hospital-detail-grid small,
-.workspace-facilities .nearest-shelter-result span,
 .workspace-facilities .route-result-metrics small,
 .workspace-facilities .route-planning-result p,
 .workspace-facilities .recommendation-copy { color: #526674; }
+
+.nearby-facility-controls {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(130px, .4fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.nearby-facility-controls .inventory-allocation-button { min-height: 40px; }
+.nearby-facility-origin { margin: 12px 0 0; color: #526674; font-size: 12px; }
+.nearby-facility-group { margin-top: 16px; padding: 14px; border: 1px solid #dce6ec; border-radius: 8px; background: #f8fbfc; }
+.nearby-facility-group h3 { margin: 0 0 8px; color: #17364b; font-size: 14px; }
+.nearby-facility-list { display: grid; gap: 9px; }
+.nearby-facility-card { padding: 11px; border: 1px solid #e1e9ee; border-radius: 6px; background: #fff; }
+.nearby-facility-card-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.nearby-facility-card-main { flex: 1 1 auto; min-width: 0; }
+.nearby-facility-category { display: inline-block; padding: 3px 7px; border-radius: 4px; background: #e8f2f6; color: #135f77; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+.nearby-facility-name { display: block; margin-top: 5px; color: #17364b; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.nearby-facility-original-name { margin: 4px 0 0; color: #526674; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.nearby-facility-original-name strong { color: #354e5c; font-size: inherit; }
+.nearby-facility-distance { flex: 0 0 auto; max-width: 40%; color: #17364b; font: 11px 'DM Mono', monospace; text-align: right; }
+
+.vehicle-map-legend { flex-wrap: wrap; row-gap: 8px; }
+.legend-dot.vehicle-live { background: #22b86a; }
+.legend-dot.vehicle-stale { background: #d28a24; }
+.legend-dot.vehicle-offline { background: #647384; }
+.legend-dot.vehicle-demo { background: #536170; outline: 1px dashed #b8c2ce; }
+.vehicle-freshness { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 4px 7px; border: 1px solid currentColor; border-radius: 4px; font: 9px 'DM Mono', monospace; line-height: 1.2; white-space: nowrap; }
+.vehicle-freshness i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.vehicle-freshness-live { color: #23734e; }
+.vehicle-freshness-stale { color: #926311; }
+.vehicle-freshness-offline { color: #526674; }
+.vehicle-card-badges, .vehicle-dashboard-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vehicle-card-badges { margin: 10px 0 0 45px; }
+.vehicle-record-source { width: fit-content; padding: 4px 7px; border: 1px solid #526674; border-radius: 4px; color: #526674; font: 9px 'DM Mono', monospace; }
+.vehicle-record-source.gps-tracked { border-color: #23734e; color: #23734e; }
+.vehicle-record-source.demo-seed { border-style: dashed; }
+.vehicle-tracking-details { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+.vehicle-tracking-details small { display: block; margin-top: 4px; color: var(--muted); font: 9px 'DM Mono', monospace; }
+.vehicle-dashboard-summary { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+.vehicle-dashboard-summary h3 { margin: 0 0 8px; color: var(--text); font: 600 16px 'Barlow Condensed', sans-serif; }
+.vehicle-dashboard-row { align-items: flex-start; padding: 10px 0; }
+.vehicle-dashboard-row .compact-main span { white-space: normal; overflow-wrap: anywhere; }
+.vehicle-dashboard-badges { flex: 0 0 auto; flex-direction: column; align-items: flex-end; }
+.workspace-facilities .vehicle-card-badges { color: #526674; }
+
+@media (max-width: 720px) {
+  .vehicle-card-badges { margin-left: 0; }
+  .vehicle-dashboard-badges { align-items: flex-start; }
+  .vehicle-dashboard-row { flex-wrap: wrap; }
+  .vehicle-dashboard-row .vehicle-dashboard-badges { margin-left: 45px; flex-direction: row; }
+  .vehicle-map-legend { gap: 8px 12px; }
+}
+.nearby-facility-address { margin: 9px 0 5px; color: #526674; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.nearby-facility-card small { color: #526674; font-size: 10px; }
+.nearby-facility-attribution { margin: 14px 0 0; color: #526674; font-size: 11px; }
+.nearby-facility-result-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; color: #526674; font-size: 12px; }
+.legend-dot.osm { width: 9px; height: 9px; border: 1px solid #56339a; background: #8055c9; }
+
+@media (max-width: 720px) {
+  .nearby-facility-controls { grid-template-columns: 1fr 1fr; }
+  .nearby-facility-controls .inventory-allocation-button { grid-column: span 2; }
+  .nearby-facility-group { padding: 10px; }
+  .nearby-facility-result-actions { align-items: flex-start; flex-direction: column; }
+}

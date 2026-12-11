@@ -77,6 +77,10 @@ def test_available_vehicle_has_correct_response_structure() -> None:
         "status",
         "capacity",
         "assigned_mission_id",
+        "location_accuracy_m",
+        "location_recorded_at",
+        "location_received_at",
+        "gps_sharing_state",
     }
 
 
@@ -86,6 +90,7 @@ def test_vehicle_registry_response_identifies_demo_seed_data() -> None:
     assert response.status_code == 200
     assert response.json()
     assert all(vehicle["data_source"] == "DEMO_SEED" for vehicle in response.json())
+    assert all(vehicle["gps_sharing_state"] is None for vehicle in response.json())
 
 
 def test_nearest_vehicle_returns_correct_http_status_code() -> None:

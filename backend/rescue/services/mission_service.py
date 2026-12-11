@@ -156,6 +156,12 @@ def _create_mission_locked(
             )
             if vehicle is None:
                 raise ValueError(f"Emergency vehicle '{vehicle_id}' does not exist")
+            from backend.rescue.services import emergency_vehicle_service
+
+            if not emergency_vehicle_service.is_vehicle_eligible_for_response(vehicle):
+                raise ValueError(
+                    f"Emergency vehicle '{vehicle_id}' is not provisioned for operational response"
+                )
             if (
                 vehicle.status != VehicleStatus.AVAILABLE
                 or vehicle.assigned_mission_id is not None

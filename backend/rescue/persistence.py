@@ -20,6 +20,7 @@ _TABLES = {
     "resources",
     "allocations",
     "vehicles",
+    "vehicle_devices",
     "rescue_teams",
     "shelters",
     "emergency_shelters",
@@ -333,6 +334,7 @@ def _record_id(model: BaseModel) -> str:
         "mission_id",
         "resource_id",
         "vehicle_id",
+        "device_id",
         "team_id",
         "shelter_id",
     ):

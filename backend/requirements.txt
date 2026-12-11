@@ -24,6 +24,7 @@ uvicorn==0.52.1
 numpy>=1.26,<3
 opencv-python-headless>=4.10,<5
 python-multipart>=0.0.9,<1
+python-dotenv>=1.0,<2
 pypdf>=5,<7
 ultralytics>=8.3,<9
 lap>=0.5.12

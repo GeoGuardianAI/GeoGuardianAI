@@ -1,10 +1,12 @@
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import backend.rescue.main as main
 from ai.api import chat
 from backend.rescue.main import (
     DEFAULT_CORS_ORIGINS,
@@ -15,6 +17,24 @@ from backend.rescue.main import (
 
 
 client = TestClient(app)
+
+
+def test_project_environment_load_uses_absolute_root_without_overriding(
+    monkeypatch, tmp_path
+):
+    load_calls = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        main,
+        "load_dotenv",
+        lambda *, dotenv_path, override: load_calls.append((dotenv_path, override)),
+    )
+
+    main.load_project_environment()
+
+    assert load_calls == [
+        (Path(main.__file__).resolve().parents[2] / ".env", False)
+    ]
 
 
 def test_unexpected_api_errors_are_sanitized_and_logged(caplog):

@@ -17,6 +17,7 @@ def synchronize_persisted_test_state():
         mission_service,
         rescue_team_service,
         shelter_service,
+        vehicle_device_service,
     )
 
     def snapshot():
@@ -36,6 +37,10 @@ def synchronize_persisted_test_state():
             "vehicles": [
                 item.model_copy(deep=True)
                 for item in emergency_vehicle_service._VEHICLES
+            ],
+            "vehicle_devices": [
+                item.model_copy(deep=True)
+                for item in vehicle_device_service._VEHICLE_DEVICES
             ],
             "rescue_teams": [
                 item.model_copy(deep=True)
@@ -81,6 +86,9 @@ def synchronize_persisted_test_state():
         emergency_vehicle_service._VEHICLES[:] = [
             item.model_copy(deep=True) for item in state["vehicles"]
         ]
+        vehicle_device_service._VEHICLE_DEVICES[:] = [
+            item.model_copy(deep=True) for item in state["vehicle_devices"]
+        ]
         rescue_team_service._RESCUE_TEAMS[:] = [
             item.model_copy(deep=True) for item in state["rescue_teams"]
         ]
@@ -115,3 +123,9 @@ def synchronize_persisted_test_state():
     yield
     restore_cache(initial_state)
     write_snapshot(initial_state)
+
+
+@pytest.fixture(autouse=True)
+def enable_demo_vehicle_operations_for_legacy_tests(monkeypatch):
+    """Keep legacy workflow tests explicit about their seeded development data."""
+    monkeypatch.setenv("GEOGUARDIAN_ENABLE_DEMO_VEHICLE_OPERATIONS", "true")

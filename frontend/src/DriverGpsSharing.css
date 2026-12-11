@@ -1,0 +1,25 @@
+.driver-gps-panel { margin-bottom: 22px; }
+.driver-gps-guidance, .driver-gps-separation { color: #667085; font-size: 11px; line-height: 1.55; }
+.driver-gps-guidance { margin: 0 0 8px; }
+.driver-gps-guidance strong { color: #263746; }
+.driver-gps-separation { margin: 14px 0 0; }
+.driver-gps-state { color: var(--muted); font: 9px 'DM Mono', monospace; text-transform: uppercase; }
+.driver-gps-state.sharing { color: var(--green); }
+.driver-gps-credential-form, .driver-gps-controls { display: flex; align-items: end; gap: 10px; margin-top: 16px; }
+.driver-gps-credential-form > label, .driver-gps-controls > label { display: grid; flex: 1; gap: 6px; min-width: 0; color: #667085; font: 9px 'DM Mono', monospace; }
+.driver-gps-credential-form input, .driver-gps-controls select { width: 100%; min-height: 36px; border: 1px solid #cfdde4; padding: 8px 10px; font: 11px 'DM Mono', monospace; }
+.driver-gps-device { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid #b6dfcf; background: #f0f8f3; }
+.driver-gps-device span { color: #667085; font: 9px 'DM Mono', monospace; }
+.driver-gps-device strong { color: var(--green); font: 11px 'DM Mono', monospace; }
+.driver-gps-device .text-button { margin-left: auto; }
+.driver-gps-controls { max-width: 420px; }
+.driver-gps-details { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; padding: 14px; border: 1px solid #dce6ec; border-radius: 8px; background: #f3f6f8; }
+.driver-gps-details > div { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.driver-gps-details small { color: #667085; font: 8px 'DM Mono', monospace; }
+.driver-gps-details strong { color: #263746; font: 11px 'DM Mono', monospace; overflow-wrap: anywhere; }
+.driver-gps-stop { color: #b42318; border-color: #d8a6a6; background: #fff7f7; }
+@media (max-width: 720px) {
+  .driver-gps-credential-form, .driver-gps-controls { align-items: stretch; flex-direction: column; }
+  .driver-gps-credential-form > .inventory-allocation-button, .driver-gps-controls > .inventory-allocation-button { width: 100%; }
+  .driver-gps-details { grid-template-columns: 1fr 1fr; }
+}
