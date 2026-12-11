@@ -1,573 +1,621 @@
-# 🌍 GeoGuardian AI
+# GeoGuardianAI
 
-> **A disaster-response software prototype with local models, external data providers, and clearly identified demo workflows**
+GeoGuardianAI is a geospatial disaster-response prototype that brings together
+image analysis, emergency resource and mission workflows, nearby facility
+search, consent-based vehicle GPS tracking, document retrieval, weather data,
+and historical flood analytics.
 
-GeoGuardian AI brings together image analysis, emergency-resource workflows, document search, weather data, and historical analytics. It is not a live emergency dispatch system: resource records may be demo data, detections are model outputs for operator review, and no feature verifies a real-world disaster by itself.
+It is a decision-support and demonstration application, **not** a live
+emergency dispatch system. Seeded and operator-entered records are not
+independently verified; model output is not proof of a disaster; and the
+application does not provide a validated future flood forecast.
 
----
+## Problem statement
 
-#  Problem Statement
+Disaster response involves information from multiple sources: observations,
+maps, facilities, emergency teams, vehicles, supplies, and historical or
+weather data. This project provides one prototype dashboard for exploring
+those workflows and demonstrates how geospatial search, local analysis, and
+resource-management APIs can be integrated.
 
-Natural disasters such as floods, wildfires, earthquakes, and landslides cause massive human and economic losses. Existing disaster management systems often lack:
+The project does not replace verified emergency services, official warnings,
+field assessment, or human operational decisions.
 
-- Early disaster prediction
-- Real-time disaster detection
-- Intelligent emergency resource allocation
-- AI-assisted decision support
-- Unified monitoring dashboard
+## Project objectives
 
-The current implementation is a prototype. It does not provide verified real-time disaster feeds, validated future flood predictions, or real-world dispatch.
+- Present mapped facility, vehicle, mission, and resource information in one
+  React dashboard.
+- Demonstrate authenticated device GPS telemetry and auditable sharing state.
+- Support local image/video analysis and reviewable mission handoff.
+- Explore document-grounded assistance and historical data summaries.
+- Keep demo data, estimates, external-provider results, and unavailable
+  features clearly distinguished.
 
----
+## Key features and implementation status
 
-# Key Features
+| Area | Current implementation | Status and important qualification |
+|---|---|---|
+| Nearby facilities | Geoapify search for hospitals, clinics, and shelters, shown in the existing Leaflet map and facility panel | Implemented; requires a Geoapify key and network access. Provider names are preserved unless a verified English value is available. |
+| Vehicle GPS | Device-specific bearer credentials, browser consent, GPS updates, explicit stop state, audit events, and dashboard polling | Implemented. Browser tracking requires an active page and is not reliable in the background. |
+| Emergency resources | Vehicle, team, hospital, shelter, mission, inventory, and allocation APIs | Implemented as local workflows. Seeded records and operator-entered availability are not verified real-world resources. |
+| Detection and review | Local image detection/classification, persisted detections, and a review/confirmation path into mission workflows | Implemented as a prototype. Predictions need human review and do not establish that an emergency is real. |
+| Video tracking | YOLO detections combined with ByteTrack | Experimental prototype; not validated for operational disaster tracking. |
+| Change detection | OpenCV image-difference baseline behind the ChangeFormer-compatible interface | Implemented baseline; it is not the ChangeFormer model. |
+| Segmentation | HTTP call to a separately hosted SAM2-compatible service | Integration point only; the service and weights are not bundled. |
+| Weather | Current conditions and forecasts from Open-Meteo | External model estimates, not official warnings or local sensor observations. |
+| Historical flood analytics | Read-only summaries from the bundled INDOFLOODS v1.0 files | Implemented historical analysis, not live forecasting. |
+| Document assistant | TXT/text-PDF ingestion, retrieval, document status, and evidence-scoped answers | Implemented with a local JSON default store. Scanned-PDF OCR is unavailable. |
+| Flood prediction | API contract is present | Unavailable: the endpoint returns HTTP 503 because the original preprocessing and feature contract is unverified. |
 
-### 🛰 Disaster Detection
-- Local YOLO object detection and image classification; confidence scores are not measured accuracy or disaster verification.
-- ByteTrack video tracking uses YOLO detections and is experimental.
-- SAM2 segmentation calls a separately hosted HTTP service; no SAM2 service or model is bundled.
-- The ChangeFormer-compatible endpoint runs an OpenCV image-difference baseline, not ChangeFormer.
-- Detection history is persisted locally. The map shows detection points, not a density heatmap.
+### Project objectives versus future work
 
----
+The current application demonstrates integration and review workflows. Future
+work may include verified operational data sources, validated disaster
+models, road-network routing, authenticated operator accounts, production
+deployment, and a verified flood-prediction pipeline. These are **not**
+implemented or promised by the current repository.
 
-### 🚑 Emergency Response
+## System architecture
 
-- Hospitals, shelters, vehicles, teams, and inventory are deterministic demo records, not live resource feeds.
-- Mission and allocation changes persist in local application databases; they do not dispatch real responders.
-- Route distances and durations are straight-line/speed estimates, not road routing or live navigation.
-- Rescue recommendation and risk scores are deterministic heuristics over supplied/local data.
+```mermaid
+flowchart LR
+    Browser["React 19 + Vite dashboard<br/>Leaflet map and browser GPS consent"]
+    API["FastAPI application<br/>REST endpoints"]
+    OpsDB[("SQLite<br/>missions, resources, vehicles, devices, audit")]
+    DetectDB[("SQLite<br/>detection history")]
+    JSON[("Local JSON<br/>document status and default vector index")]
+    Chroma[("Optional ChromaDB<br/>explicit validated migration only")]
+    Models["Local model code and checkpoints<br/>YOLO, image classifier, OpenCV baseline"]
+    Geo["Geoapify Places API"]
+    Weather["Open-Meteo API"]
+    LLM["Optional Ollama or Gemini<br/>local knowledge fallback"]
+    SAM["Separately hosted SAM2-compatible HTTP service"]
+    Data["Bundled INDOFLOODS CSV data"]
 
----
-
-### 🤖 AI Intelligence
-
-- TXT and text-based PDF uploads are extracted and indexed in a local JSON store; this is not a Qdrant service.
-- The legacy JSON index uses explicitly identified 1024-dimensional hash vectors. The validated BGE-small Chroma collection uses separate 384-dimensional semantic vectors; the default application store remains `local_json`, and the two vector types are never mixed.
-- When ChromaDB is explicitly enabled, document search combines BGE semantic candidates with `rank-bm25` lexical candidates using Reciprocal Rank Fusion. This path does not change the default `local_json` retrieval behavior.
-- Optional Chroma hybrid reranking uses the locally cached Sentence Transformers Cross-Encoder `cross-encoder/ms-marco-MiniLM-L-6-v2` after RRF. It is disabled by default; when enabled but unavailable, retrieval reports the failure and retains RRF order.
-- Document metadata and entity extraction uses deterministic keyword and regular-expression rules, not an NLP model.
-- General chat retains its existing provider behavior. Document-scoped chat uses bounded retrieved evidence and source citations; its local path is rule-based extractive answering, not a local generative model. Gemini document answers must cite supplied evidence IDs and fall back or abstain when evidence or citations are insufficient. Uploaded text is treated as untrusted data and cannot trigger operational actions.
-- Speech uses the Google Speech Recognition API when available; simulated filename/default transcripts are explicitly identified.
-- Translation is a limited phrase-substitution dictionary, not NLLB machine translation.
-- The knowledge graph is an in-memory local structure, not Neo4j.
-- Situation reports use a static template; supplied values are not independently verified.
-
-Document uploads accept UTF-8 TXT and text-based PDF (`pypdf`) files through
-`POST /upload-document`; `GET /documents` reports persisted processing status.
-Uploads compare the SHA-256 of normalized extracted text, not filenames. An
-identical upload is recorded with `duplicate` status and a reference to the
-existing indexed document; it does not add chunks. Duplicate check-and-index
-is serialized across requests within one application process. The local JSON
-store has no cross-process transaction or lock, so run one upload worker or
-add inter-process coordination before deploying multiple workers.
-PDF text is extracted page by page; new PDF chunks retain the one-based source
-page and character offsets within that page. TXT citations are document-only.
-Existing migrated chunks without reliable page metadata remain marked as page
-unknown; total PDF page count is not used as a citation. PDFs without
-extractable text (including scanned PDFs) are rejected without OCR. Chat can
-be scoped to an indexed upload with the `document_id` filter; browser chat
-sessions are isolated using the session identifier supplied to `/chat`.
-Although image extensions are accepted by the upload schema, the referenced
-`EasyOCRScanner` implementation is absent from this repository; image OCR
-requests therefore report the feature as unavailable rather than indexed.
-
----
-
-### 📈 Prediction & Analytics
-
-- Weather forecasts come from the external Open-Meteo API and are model estimates, not local sensor readings or official warnings.
-- Historical flood analytics describe the bundled INDOFLOODS dataset; they are not future predictions or early warnings.
-- Flood prediction returns HTTP 503 until the original model preprocessing and feature contract can be verified.
-- The risk-priority endpoint applies a deterministic weighted formula; it is not a trained prediction model.
-- AI monitoring exposes local document counts alongside simulated hardware and fixed placeholder performance metrics; system health is not assessed.
-
-## Status terminology
-
-| Status | Meaning in this repository |
-|---|---|
-| **LOCAL** | Computed or persisted by this application; this does not imply a verified external/live source. |
-| **EXTERNAL API** | Requires a separately reachable provider; a successful request is not a guarantee of official or sensor-verified data. |
-| **HEURISTIC / ESTIMATE** | Deterministic formula, model estimate, or straight-line approximation; not a validated forecast or road route. |
-| **DEMO / SIMULATED** | Seeded resource records or generated placeholder output; not live operational data. |
-| **FALLBACK** | A reduced local behavior is used because the primary model/provider is unavailable; the response identifies that path where applicable. |
-| **UNAVAILABLE** | The feature is deliberately not presented as active until its dependency or contract is verified. |
-
----
-
-# 🏗 System Architecture
-
-```
- React / Vite dashboard
-     │
- FastAPI endpoints
-  ├─ Local SQLite: detection, missions, rescue records
-  ├─ Local JSON: document status and vector index
-  ├─ Local YOLO / classifier models
-  ├─ Optional external services: Open-Meteo, Gemini, speech API, SAM2
-  └─ Historical INDOFLOODS analytics
+    Browser -->|"HTTP JSON; device endpoints use bearer auth"| API
+    API --> OpsDB
+    API --> DetectDB
+    API --> JSON
+    API -. "only after explicit opt-in and validated migration" .-> Chroma
+    API --> Models
+    API --> Geo
+    API --> Weather
+    API -. optional .-> LLM
+    API -. optional .-> SAM
+    API --> Data
 ```
 
----
+The backend entry point is `backend.rescue.main:app`. It registers the
+rescue/resource, vehicle, facility, weather, historical analytics, document
+assistant, and detection routers in one FastAPI process. The browser uses REST
+requests; vehicle locations are refreshed by polling, not by Socket.IO or a
+WebSocket service.
 
-# 💻 Tech Stack
+## Technology stack
 
-## Frontend
+- **Frontend:** React 19, Vite, Leaflet, React-Leaflet, and plain CSS.
+- **Backend:** Python, FastAPI, Pydantic, Uvicorn, and SQLite.
+- **Detection and data:** Ultralytics YOLO, PyTorch-based image classification,
+  OpenCV, ByteTrack integration, NumPy, pandas, and scikit-learn.
+- **Document retrieval:** local JSON vector storage by default; optional
+  ChromaDB and Sentence Transformers support behind explicit configuration.
+- **External integrations:** Geoapify Places, Open-Meteo, optional Ollama or
+  Gemini generation, and an optional separately hosted SAM2-compatible
+  service.
+- **Tests:** pytest for backend tests and Node's built-in test runner for
+  frontend helper/component tests.
 
-- React.js
-- Vite
-- Leaflet
+## Project directory structure
 
-## Backend
-
-- FastAPI
-- Python
-- REST APIs
-
-## AI / ML
-
-- Local YOLO and EfficientNet image models
-- OpenCV change-detection baseline
-- ByteTrack video tracking
-- Optional HTTP SAM2 service
-- Optional Gemini/Ollama generation; local rule-based fallback
-
-## Database
-
-- SQLite for rescue and detection records
-- JSON files for document status and local retrieval index
-- In-memory knowledge graph
-
-## Deployment
-
-- No production deployment target or live operational integration is verified by this repository.
-
----
-
-# 📂 Project Structure
-
-```
+```text
 GeoGuardianAI/
-├── ai/                         # RAG, orchestration, reports, speech, translation
+├── ai/
+│   ├── agents/                    # Document and report agents
+│   ├── api/                       # Chat, upload, document, and speech APIs
+│   ├── document_service/          # Document status and processing helpers
+│   ├── embedding_service/         # Hash compatibility and BGE embeddings
+│   ├── evaluation/                # RAG evaluation helpers
+│   ├── guardrails/                # Input checks
+│   ├── llm_service/               # Ollama, Gemini, and grounded answers
+│   ├── cache/                     # In-process query cache
+│   ├── memory_service/            # In-process conversation memory
+│   ├── orchestrator/              # Retrieval and assistant orchestration
+│   ├── report_service/            # Situation-report templates
+│   ├── retrieval_service/         # Retrieval, context, ranking, evaluation
+│   ├── reasoning.py               # Local reasoning helpers
+│   ├── speech_service/            # Speech transcription integration
+│   ├── translation_service/       # Limited phrase translation
+│   └── vector_service/            # Default JSON index and optional Chroma
 ├── backend/
+│   ├── requirements.txt
 │   └── rescue/
-│       ├── main.py             # FastAPI app and router registration
-│       ├── api/                # Rescue, weather, analytics, and flood endpoints
+│       ├── main.py                # FastAPI app, environment, router setup
+│       ├── api/                   # Resource, mission, vehicle, weather, etc.
 │       ├── integrations/
 │       │   └── member1_detection/
-│       ├── models/
-│       ├── services/
-│       └── tests/
-├── database/                   # Local JSON-backed document vector index
+│       │       ├── routes/        # Upload, detect, classify, track, etc.
+│       │       ├── services/      # Detection, models, and SQLite repository
+│       │       └── models/
+│       ├── models/                # Pydantic request/response and domain models
+│       ├── services/              # Business logic and provider clients
+│       ├── tests/                 # Backend pytest suite
+│       ├── README.md              # Backend integration and operations notes
+│       ├── persistence.py         # SQLite operational persistence
+│       └── vehicle_device_admin.py # Trusted local vehicle/device CLI
 ├── datasets/
-│   └── source_data/indofloods_v1.0/
+│   └── source_data/indofloods_v1.0/ # Historical source dataset
+├── deployment/                    # Placeholder only; no deployment config
+├── docs/                           # Synthetic demonstration text
+├── evaluation/
+│   ├── datasets/                   # Synthetic RAG evaluation inputs
+│   └── results/                    # Checked-in evaluation outputs
+├── database/                       # Generated local document stores; ignored
 ├── frontend/
-│   ├── src/
+│   ├── src/                       # React app, panels, map, styles, tests
 │   ├── package.json
+│   ├── package-lock.json
+│   ├── README.md
 │   └── vite.config.js
 ├── models/
-│   ├── yolo/
-│   └── disaster_classifier/
+│   ├── yolo/                      # Generic YOLO checkpoint
+│   ├── disaster_classifier/       # Image-classifier checkpoint
+│   └── flood_prediction_model.pkl # Not used by the unavailable API
 ├── scripts/
-│   └── flood_prediction/
+│   ├── download_embedding_model.py
+│   ├── evaluate_phase10_safety.py
+│   ├── evaluate_rag.py
+│   ├── flood_prediction/predict.py
+│   ├── migrate_json_to_chroma.py
+│   ├── predict_disaster_classifier.py
+│   └── rag_evaluation.py
+├── docker-compose.yml             # Empty placeholder; not a runnable deployment
+├── geoguardian_basketball_tracking_test.mp4 # Tracked integration test asset
+├── video_tracking_integration_test.mp4      # Tracked integration test asset
+├── yolo11n.pt                     # Tracked root-level model asset
+├── .env.example                   # Geoapify key placeholder only
+├── .gitignore
 ├── pytest.ini
+├── LICENSE
 └── README.md
 ```
 
----
+Runtime SQLite databases, document JSON files, uploads, and model caches are
+created locally and are not part of this source tree. Exact locations can be
+overridden with the environment variables described below.
 
-# 👥 Team Modules
+## Module guide
 
-| Member | Module |
-|---------|--------|
-| Member 1 | Disaster Detection & Monitoring |
-| Member 2 | Emergency Resource Management |
-| Member 3 | AI Intelligence (RAG) |
-| Member 4 | Prediction & Analytics |
+### Nearby facilities
 
----
+The frontend calls `GET /nearby-facilities` with a mission destination and a
+radius of up to 50 km. The backend concurrently requests the Geoapify
+hospital/clinic results and shelter results, deduplicates and sorts mapped
+facilities, and caches searches. The response attribution
+`© Geoapify | © OpenStreetMap contributors` is shown in the UI and map popups.
 
-# 🔄 Development Workflow
+`name:en` from provider properties is preferred when non-empty. Otherwise, the
+service may make a Place Details request for a facility with no verified
+English name and uses only an explicitly verified English entry returned by
+the provider. If none exists, the original provider name is retained; the
+application does not translate or transliterate names. Successful and
+unavailable enrichment results are cached separately. Place Details may use
+additional Geoapify account credits; consult the provider's current plan and
+usage dashboard for applicable charges. There is no automatic Overpass
+fallback.
 
-```
-Feature Branch
+### Live rescue vehicle tracking
 
-↓
+1. An operator creates an operator-entered vehicle profile and provisions a
+   device with the trusted local CLI.
+2. The credential is bound to that vehicle. The backend stores a hash, not the
+   raw secret; the CLI displays the raw credential once.
+3. The driver enters the credential in **Driver GPS Sharing** and verifies it.
+   The interface requests browser location permission only after the driver
+   selects **Start Sharing**.
+4. The browser sends `latitude`, `longitude`, `accuracy_m`, and timezone-aware
+   `recorded_at` to `POST /vehicles/{vehicle_id}/location` with bearer
+   authorization. The server derives the authorized device and vehicle,
+   stores server receive time, and sets GPS sharing state to `SHARING`.
+5. **Stop Sharing** ends browser GPS locally and calls the authenticated
+   `POST /vehicles/device/sharing/stop` endpoint. A confirmed stop sets
+   `STOPPED` and records `VEHICLE_GPS_SHARING_STOPPED` in audit history without
+   deleting the last telemetry.
+6. The existing dashboard polls `GET /vehicles` every five seconds while the
+   tracking workspace is active. It updates existing map markers and shows GPS
+   freshness independently from vehicle operational status:
+   - **Live:** latest server-received telemetry is at most 30 seconds old.
+   - **Stale:** older than 30 seconds and at most two minutes old.
+   - **Offline:** no telemetry, an invalid/future received time, or older than
+     two minutes.
 
-Development
+GPS sharing state (`SHARING`, `STOPPED`, or unknown) is distinct from freshness
+and from operational status. GPS does not change a mission assignment or
+vehicle status. Seeded `DEMO_SEED` coordinates are visibly identified as demo
+data and are never treated as live telemetry. The browser stops sharing when
+the user stops, the page becomes hidden, or the application session ends;
+tracking is not reliable in the background. Use HTTPS outside local
+development.
 
-↓
+### Emergency resources and missions
 
-Commit
+FastAPI services expose vehicle, team, hospital, shelter, resource, mission,
+deployment, and allocation workflows. Mission/resource changes and supported
+vehicle operations are persisted locally and important successful operations
+are recorded in audit history. These APIs demonstrate workflow rules; they do
+not notify or dispatch real responders. Seeded hospitals, shelters, teams,
+vehicles, and inventory are development data. Operator-entered profiles and
+status values are also not independently verified.
 
-↓
+### Detection and analytics
 
-Push
+- **Image object detection:** the bundled YOLO checkpoint uses generic COCO
+  classes and is not disaster-specific or validated as a disaster detector.
+- **Image classification:** a local EfficientNet-based checkpoint is wired
+  into the classification path; output is a model prediction and requires
+  human review.
+- **Video tracking:** combines YOLO detections with ByteTrack; experimental.
+- **Change detection:** the ChangeFormer-compatible service compares images
+  using an OpenCV image-difference baseline, not ChangeFormer.
+- **Segmentation:** calls a configurable external SAM2-compatible service.
+  The service, weights, and runtime are not bundled.
+- **Detection history:** stored in a detection SQLite database. Detection
+  uploads are local files associated with the running API process. The
+  dashboard plots detection points; it does not calculate a density heatmap.
+- **Weather:** Open-Meteo current/forecast data is external and does not issue
+  official warnings.
+- **Historical flood analytics:** summarizes bundled INDOFLOODS v1.0 source
+  files. Gauge data and derived summaries are historical, not live forecasts,
+  flood extents, or affected-population estimates.
+- **Risk priority:** deterministic scoring from supplied data; not a trained
+  disaster-prediction model.
+- **Flood prediction:** `POST /predict-flood` intentionally returns HTTP 503.
+  A model artifact name does not establish a valid input pipeline; preprocessing
+  and feature compatibility remain unverified.
 
-↓
+### AI assistant and document retrieval
 
-Pull Request
+Text uploads accept UTF-8 TXT and text-based PDF. PDF pages are extracted and
+citations include page information when available. Scanned PDFs are rejected;
+image OCR is unavailable because the referenced `EasyOCRScanner` implementation
+is absent. Document status is stored in local JSON. The default vector index is
+also local JSON and uses a legacy hash-vector compatibility provider; that
+provider is not semantic embedding.
 
-↓
+ChromaDB with 384-dimensional BGE-small embeddings is an optional, separate
+path. It is not the default and is blocked until an explicit JSON-to-Chroma
+migration validates its manifest, embedding identity, and records. Optional
+hybrid retrieval combines lexical BM25 and dense candidates; Cross-Encoder
+reranking is disabled by default.
 
-Review
+General chat uses Ollama by default (`qwen3.5:4b` at
+`http://localhost:11434`) or Gemini when explicitly configured. The local
+knowledge fallback is rule-based and only answers when curated guidance
+covers the question. Document-scoped responses use retrieved evidence and
+citations; they do not execute operations. Translation is a limited
+phrase-substitution dictionary, not NLLB machine translation. Speech may use
+Google Speech Recognition if the optional dependency is installed; otherwise
+the implementation can return an explicitly simulated transcript. The
+knowledge graph is in memory, not Neo4j. Situation reports use a static
+template.
 
-↓
+## Database and persistence
 
-Merge into develop
+| Data | Default storage | Notes |
+|---|---|---|
+| Rescue operations | `backend/rescue/data/rescue.sqlite3` | SQLite; records include vehicles, device credentials (hashed), missions, resources, allocations, teams, and audit history. |
+| Detection history | `backend/rescue/data/detection.sqlite3` | SQLite; separately configurable. Detection upload files are stored beside this database. |
+| Document status | `database/document_status.json` | Atomic local JSON status records. |
+| Default document vectors | `database/qdrant_db.json` | Local JSON storage despite the legacy class name; no Qdrant server is used. |
+| Optional Chroma collection | `database/chroma_bge_small_384_v1` | Only used after explicit, validated migration and configuration. |
+| Weather and service caches | In process | Not shared across workers or restarts. |
+| Conversation memory and knowledge graph | In process | Not durable. |
 
-↓
+The rescue service uses a process-local vehicle/resource snapshot in addition
+to SQLite persistence. Run one backend worker for local use; multi-worker
+coordination is not guaranteed. Choose a fresh local data directory for a
+faculty demo rather than pointing environment variables at valuable existing
+data.
 
-Release to main
-```
+## Security and authentication
 
----
+- Vehicle GPS endpoints require a device-specific bearer credential bound
+  server-side to one vehicle. Clients cannot choose another vehicle for the
+  credential.
+- The raw device credential is displayed once during provisioning; only its
+  SHA-256 hash is persisted. Keep the one-time output private.
+- Driver credentials are held in frontend memory only, not in browser storage,
+  URLs, or application source. Do not copy credentials into logs, screenshots,
+  or support requests.
+- The trusted vehicle administration CLI is a local operator tool, not a
+  remotely authenticated account system. Other operator/resource APIs do not
+  provide a full authenticated operator identity.
+- Local development uses HTTP on loopback. Use HTTPS, secure secret handling,
+  access controls, and a deployment review before exposing any service.
+- CORS defaults to `http://localhost:5173` and
+  `http://127.0.0.1:5173`; configured origins must be explicit HTTP(S) origins.
+- Never put API keys or device credentials into `VITE_` variables. Vite embeds
+  those values in browser-delivered assets.
 
-# Local development setup
+## Installation prerequisites
 
-The commands below are for Windows PowerShell and run from the repository root.
-Use a fresh, dedicated directory for demo persistence; do not point the database
-variables at existing user or production data.
+Verified local development versions: Python 3.13.16, Node.js 24.22.0, and npm
+11.19.1. Use Python 3.13 for the commands below. The frontend lockfile's tool
+chain requires Node.js `^20.19.0`, `^22.13.0`, or `>=24`.
 
-## Prerequisites
+The backend requirements install the API, test, PDF, data, and vision
+dependencies. CPU-only use is sufficient for the documented local workflow;
+GPU acceleration is optional. Model inference performance depends on local
+hardware. Internet access is needed for dependency installation and for
+external integrations such as Geoapify and Open-Meteo.
 
-- Python 3.10 or later. The current checked environment was Python 3.13.16.
-- Node.js `^20.19.0` or `>=22.12.0` as required by the locked Vite version; the
-  current checked environment was Node.js 24.22.0.
-- npm and Git.
-- For image model inference, compatible PyTorch/torchvision/Pillow installations
-  and the local model checkpoints described below.
-- Internet access is needed for Open-Meteo and optional external providers.
+## Windows PowerShell setup
 
-## Install dependencies
+Run commands from the repository root unless a step changes directory.
 
-From the repository root:
+### 1. Create a Python environment and install dependencies
 
 ```powershell
+Set-Location 'C:\path\to\GeoGuardianAI'
 py -3.13 -m venv .venv-new
+.\.venv-new\Scripts\python.exe -m pip install --upgrade pip
 .\.venv-new\Scripts\python.exe -m pip install -r backend\requirements.txt
 Set-Location frontend
 npm ci
 Set-Location ..
 ```
 
-If `.venv-new` already exists, do not recreate it; activate or use its Python
-executable directly. `backend\requirements.txt` contains the FastAPI runtime,
-the data/vision libraries, PDF extraction (`pypdf`), pytest, and the pinned
-Sentence Transformers and Transformers packages. Sentence Transformers
-5.1.2 supports Python 3.9+ and PyTorch 1.11+; choose a PyTorch build compatible
-with the target Windows CPU/GPU. The local JSON index does not require Qdrant.
-`speech_recognition`, EasyOCR, SAM2, and Gemini remain optional or separately
-hosted.
+If `.venv-new` already exists, reuse it rather than recreating it. These
+commands are for local development; no Docker, Render, or Vercel configuration
+is provided in the repository.
 
-## Embedding model setup (Phase 2)
+### 2. Configure Geoapify
 
-The configured semantic model is `BAAI/bge-small-en-v1.5`. It returns
-384-dimensional embeddings; query and document text use the same model and
-preprocessing, and output vectors are L2-normalized. Model loading is lazy,
-batched, and local-only by default. Importing the backend does not load model
-weights.
-
-Model downloads are a separate, explicit action. From the repository root,
-after installing `backend\requirements.txt`, run:
+Geoapify is required only for nearby-facility searches. It is not required to
+start the frontend or backend. The root `.env.example` contains a placeholder,
+not a working key.
 
 ```powershell
-$projectRoot = (Get-Location).Path
-$embeddingCache = Join-Path $env:LOCALAPPDATA 'GeoGuardianAI\models\sentence-transformers'
-& "$projectRoot\.venv-new\Scripts\python.exe" -m scripts.download_embedding_model --download --cache-dir $embeddingCache
+Set-Location 'C:\path\to\GeoGuardianAI'
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 ```
 
-The `--download` flag is required to permit network access. For the explicit
-Phase 3 Chroma migration, configure local-only semantic-provider settings after
-the model is cached:
+Replace the placeholder value for `GEOGUARDIAN_GEOAPIFY_API_KEY` with a key
+from your Geoapify account. Keep `.env` local and private. The backend loads
+the project-root `.env` automatically; process environment values take
+precedence. Nearby search and conditional Place Details enrichment use the
+provider account and may consume credits according to the provider's current
+plan. The frontend must never receive this key.
+
+### 3. Provision a vehicle for the GPS demonstration (optional)
+
+In the backend PowerShell terminal, configure an isolated demo directory
+before running the CLI. Replace every `YOUR_...` placeholder with operator
+supplied values; vehicle profile coordinates are initial profile values, not
+live GPS telemetry.
 
 ```powershell
-$env:GEOGUARDIAN_EMBEDDING_PROVIDER = 'sentence_transformers'
-$env:GEOGUARDIAN_EMBEDDING_MODEL = 'BAAI/bge-small-en-v1.5'
-$env:GEOGUARDIAN_EMBEDDING_CACHE_DIR = $embeddingCache
-$env:GEOGUARDIAN_EMBEDDING_LOCAL_ONLY = 'true'
-$env:GEOGUARDIAN_EMBEDDING_BATCH_SIZE = '32'
-```
-
-**Safe default:** the active JSON vector store still requires
-1024-dimensional vectors, and its persisted records are legacy hash vectors.
-The application rejects the 384-dimensional semantic provider in this mode.
-Keep
-`GEOGUARDIAN_EMBEDDING_PROVIDER=hash_fallback` (the compatibility default)
-for the current upload and chat pipeline. If a selected semantic model is
-missing or fails to load, the service reports it as unavailable and does not
-silently substitute hash vectors. Legacy hash vectors remain deterministic
-lexical-like compatibility vectors; they are not semantic embeddings.
-
-## Persistent ChromaDB and migration (Phase 3)
-
-The backend includes a persistent ChromaDB adapter, pinned to
-`chromadb==1.5.9`. Its separate, versioned default directory is
-`database/chroma_bge_small_384_v1`, with collection
-`geoguardian_bge_small_384`. Collections record their model and dimension
-identity, and the adapter supplies vectors directly rather than allowing
-ChromaDB to generate embeddings.
-
-The production vector-store default remains `local_json`; neither uploads nor
-chat switch stores automatically. The original `database/qdrant_db.json`
-remains the rollback source. The migration utility validates source records
-without altering that file or `database/document_status.json`. It never uses
-the old 1024-dimensional hash vectors as semantic vectors; execution re-embeds
-the stored chunk text with BGE-small and requires successful local inference.
-
-Start with a read-only dry run from the project root:
-
-```powershell
-& ".\.venv-new\Scripts\python.exe" -m scripts.migrate_json_to_chroma --dry-run
-```
-
-After provisioning and locally caching the model using the explicit download
-instructions above, migration requires the separate `--execute` flag:
-
-```powershell
-& ".\.venv-new\Scripts\python.exe" -m scripts.migrate_json_to_chroma --execute
-```
-
-The utility validates legacy chunk IDs as
-`<document_id>_chunk_<non-negative index>`, checks the ID prefix against
-`metadata.document_id`, and accepts only `hash_fallback` records with 1024-value
-vectors. Missing legacy model metadata is recorded as missing; it is never
-interpreted as semantic embeddings. Migration creates fresh 384-dimensional
-BGE-small vectors and records source and target providers, dimensions, model,
-collection identity, source hash, and validation results in the manifest.
-
-The manifest remains `in_progress` until stored IDs, embedding identities,
-dimensions, and persistence after reopening ChromaDB have all passed. It is
-safe to rerun against the same source; records are upserted by their existing
-chunk IDs. A failed migration leaves its incomplete data in place and cannot
-enable semantic mode.
-
-Only after migration succeeds may an operator explicitly opt into the
-validated Chroma store:
-
-```powershell
-$env:GEOGUARDIAN_VECTOR_STORE_PROVIDER = 'chromadb'
-$env:GEOGUARDIAN_VECTOR_STORE_MIGRATION_MODE = 'validated'
-$env:GEOGUARDIAN_EMBEDDING_PROVIDER = 'sentence_transformers'
-$env:GEOGUARDIAN_EMBEDDING_MODEL = 'BAAI/bge-small-en-v1.5'
-$env:GEOGUARDIAN_EMBEDDING_DIMENSION = '384'
-```
-
-At startup the backend requires the cached model to initialize and generate a
-probe embedding, checks the migration manifest against the collection and
-original JSON source hash, and verifies record identity and dimensions. If any
-check fails, startup refuses Chroma activation. Phase 3 migration remains
-pending until the model is cached and an explicit migration is successfully
-executed.
-
-## Start the backend
-
-For Geoapify local development, copy the root `.env.example` to `.env` once and
-replace its placeholder with your key. The backend loads this project-root file
-automatically, including when started from another working directory; existing
-system environment variables take precedence. Keep the key out of frontend
-`VITE_` variables.
-
-For an isolated demo database, choose a new directory (the example uses
-`%LOCALAPPDATA%\GeoGuardianAI\demo`). Reuse it only when you intend to resume
-that demo's local records.
-
-```powershell
-$projectRoot = (Get-Location).Path
+Set-Location 'C:\path\to\GeoGuardianAI'
 $demoData = Join-Path $env:LOCALAPPDATA 'GeoGuardianAI\demo'
 New-Item -ItemType Directory -Force -Path $demoData | Out-Null
-
 $env:GEOGUARDIAN_DATABASE_PATH = Join-Path $demoData 'rescue.sqlite3'
 $env:GEOGUARDIAN_DETECTION_DATABASE_PATH = Join-Path $demoData 'detection.sqlite3'
 $env:GEOGUARDIAN_VECTOR_DATABASE_PATH = Join-Path $demoData 'vector-index'
 $env:GEOGUARDIAN_DOCUMENT_STATUS_PATH = Join-Path $demoData 'document_status.json'
 $env:GEOGUARDIAN_CORS_ORIGINS = 'http://localhost:5173,http://127.0.0.1:5173'
-$env:GEOGUARDIAN_CHAT_PROVIDER = 'ollama'
+$python = (Resolve-Path '.\.venv-new\Scripts\python.exe').Path
 
-& "$projectRoot\.venv-new\Scripts\python.exe" -m uvicorn backend.rescue.main:app --host 127.0.0.1 --port 8000
+& $python -m backend.rescue.vehicle_device_admin profile `
+  --vehicle-id "YOUR_UNIQUE_VEHICLE_ID" `
+  --name "YOUR_VEHICLE_NAME" `
+  --registration-number "YOUR_REGISTRATION_NUMBER" `
+  --vehicle-type "YOUR_VEHICLE_TYPE" `
+  --latitude YOUR_LATITUDE `
+  --longitude YOUR_LONGITUDE `
+  --status "YOUR_STATUS" `
+  --capacity YOUR_CAPACITY
+
+& $python -m backend.rescue.vehicle_device_admin register `
+  --vehicle-id "YOUR_UNIQUE_VEHICLE_ID" `
+  --label "YOUR_DEVICE_LABEL"
 ```
 
-Run this from the repository root. The database variables keep demo writes out
-of the repository's existing SQLite files; `GEOGUARDIAN_VECTOR_DATABASE_PATH`
-isolates uploaded document chunks as well. If a selected demo directory already
-contains data you do not want changed, choose another directory instead.
-To start from another working directory, set `$projectRoot` to the absolute
-repository path and add `--app-dir "$projectRoot"` to the Uvicorn command.
+All profile fields shown are mandatory. `YOUR_VEHICLE_TYPE` must be one of
+`AMBULANCE`, `FIRE_TRUCK`, `RESCUE_VEHICLE`, or `SUPPLY_TRUCK`.
+`YOUR_STATUS` must be one of `AVAILABLE`, `ASSIGNED`, `IN_TRANSIT`,
+`MAINTENANCE`, or `UNAVAILABLE`. Latitude and longitude must be valid decimal
+coordinates; capacity must be a non-negative integer. The optional `--label`
+may be omitted from the `register` command.
 
-## Start the frontend
+The `register` command prints the device ID and **one-time bearer credential**
+to the terminal. Copy it securely for the driver; it cannot be retrieved by
+printing it again. Do not put it in `.env`, source code, browser storage, or
+logs. The API process loads vehicle profiles at startup, so provision the
+profile before starting the backend.
 
-In a second PowerShell terminal:
+### 4. Start the backend
+
+Use the same backend terminal where the demo database paths were set. If you
+are not demonstrating vehicle GPS, the demo path and vehicle provisioning
+steps can be skipped.
 
 ```powershell
-$projectRoot = 'C:\path\to\GeoGuardianAI'
-Set-Location "$projectRoot\frontend"
+Set-Location 'C:\path\to\GeoGuardianAI'
+$python = (Resolve-Path '.\.venv-new\Scripts\python.exe').Path
+& $python -m uvicorn backend.rescue.main:app --host 127.0.0.1 --port 8000
+```
+
+The API is at `http://127.0.0.1:8000`. Swagger UI is
+`http://127.0.0.1:8000/docs`, ReDoc is `http://127.0.0.1:8000/redoc`, and the
+OpenAPI schema is `http://127.0.0.1:8000/openapi.json`. `GET /health` checks
+process liveness only; it does not check provider or model availability.
+
+### 5. Start the frontend in a second PowerShell terminal
+
+```powershell
+Set-Location 'C:\path\to\GeoGuardianAI\frontend'
 $env:VITE_API_BASE_URL = 'http://127.0.0.1:8000'
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-`VITE_API_BASE_URL` defaults to `http://127.0.0.1:8000`; setting it explicitly
-as above documents the local pairing. Restart Vite after changing it. Never put
-secrets in a `VITE_` variable because Vite embeds those values in browser code.
-The backend defaults to the two local Vite CORS origins shown above. Additional
-origins can be set as a comma-separated list of HTTP(S) origins without paths,
-credentials, or wildcard entries.
-Tactical Copilot uses the local Ollama model `qwen3.5:4b` by default. Set
-`GEOGUARDIAN_CHAT_PROVIDER` to `gemini` to explicitly opt in to Gemini. If the
-selected generator is unavailable, the Local Knowledge Assistant answers only
-when its curated disaster guidance covers the question; unrelated questions
-receive an explicit provider-unavailable response. Set the provider to `local`
-to select the legacy knowledge-only behavior. General chat uses bounded
-session history; Ollama generation is non-streaming and returns only final
-answer content.
-Document-scoped answers cite passages as `[E1]`, `[E2]`, etc. Citations retain
-document and chunk identity, with a PDF page only when the indexed source page
-is known. The default grounded context budget is 16,000 characters and can be
-changed with `GEOGUARDIAN_RAG_CONTEXT_MAX_CHARS`. Insufficient evidence is
-reported explicitly rather than filled with unrelated general knowledge.
+Open `http://127.0.0.1:5173`. `VITE_API_BASE_URL` is optional and defaults to
+`http://127.0.0.1:8000`; restart Vite after changing it. Never set secrets in
+frontend environment variables.
 
-## Offline RAG evaluation
+### 6. Test GPS sharing
 
-Run the synthetic Phase 9 benchmark from the repository root with:
+1. Confirm the operator profile and device were provisioned in the same demo
+   database used by the backend.
+2. Open **Driver GPS Sharing**, paste the one-time credential, and select
+   **Verify device**. The assigned vehicle ID is shown by the application.
+3. Select an update interval and **Start Sharing**, then grant browser
+   location permission. Keep the page active.
+4. Inspect `GET http://127.0.0.1:8000/vehicles` in the browser or API docs.
+   The registered vehicle should include GPS fields such as
+   `location_received_at`, `location_accuracy_m`, and `gps_sharing_state`.
+   Profile coordinates without `location_received_at` are not live GPS.
+5. Select **Stop Sharing**. After a successful stop, audit history can be
+   checked at
+   `GET http://127.0.0.1:8000/audit-events?event_type=VEHICLE_GPS_SHARING_STOPPED`.
 
-```powershell
-.\.venv-new\Scripts\python.exe -m scripts.evaluate_rag
-```
-
-The harness uses temporary isolated stores and writes machine-readable results
-and a Markdown report under `evaluation/results/`. It does not activate or
-modify the production vector store, access Gemini, or download models. BGE
-semantic configurations require the model to already be cached locally;
-Cross-Encoder evaluation is marked `NOT_EVALUATED` unless local model inference
-actually succeeds. The bundled dataset is small and synthetic, so results are
-regression measurements rather than estimates of operational reliability.
+The UI reports when sharing stops locally but the backend stop event cannot be
+confirmed. Browser GPS permission and secure-context rules apply; use HTTPS
+outside localhost development.
 
 ## Environment variables
 
-| Variable | Purpose | Default |
+No secret is required for basic application startup. The following variables
+are the main local configuration points; all except Geoapify are optional for
+the corresponding use case.
+
+| Variable | Required when | Default / purpose |
 |---|---|---|
-| `GEOGUARDIAN_DATABASE_PATH` | Rescue SQLite database | `backend/rescue/data/rescue.sqlite3` |
-| `GEOGUARDIAN_DETECTION_DATABASE_PATH` | Detection-history SQLite database | `backend/rescue/data/detection.sqlite3` |
-| `GEOGUARDIAN_VECTOR_DATABASE_PATH` | Local JSON vector-index directory (when using `local_json`) | `database` |
-| `GEOGUARDIAN_VECTOR_STORE_PROVIDER` | Vector store (`local_json` or `chromadb`) | `local_json` |
-| `GEOGUARDIAN_CHROMA_PERSIST_DIRECTORY` | Chroma persistent directory; relative paths resolve from project root | `database/chroma_bge_small_384_v1` |
-| `GEOGUARDIAN_CHROMA_COLLECTION` | Chroma collection identity | `geoguardian_bge_small_384` |
-| `GEOGUARDIAN_EMBEDDING_DIMENSION` | Expected Chroma embedding dimension | `384` |
-| `GEOGUARDIAN_VECTOR_STORE_MIGRATION_MODE` | Activation gate (`pending` or `validated`) | `pending` |
-| `GEOGUARDIAN_HYBRID_CANDIDATE_COUNT` | Dense and BM25 candidates fetched before fusion (ChromaDB) | `20` |
-| `GEOGUARDIAN_HYBRID_RRF_K` | Reciprocal Rank Fusion constant; higher values reduce rank gaps | `60` |
-| `GEOGUARDIAN_RERANKING_ENABLED` | Enable optional Cross-Encoder after hybrid RRF | `false` |
-| `GEOGUARDIAN_CROSS_ENCODER_MODEL` | Sentence Transformers Cross-Encoder model | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-| `GEOGUARDIAN_CROSS_ENCODER_CACHE_DIR` | Local Cross-Encoder model cache; defaults to embedding cache | `%LOCALAPPDATA%\GeoGuardianAI\models\sentence-transformers` |
-| `GEOGUARDIAN_CROSS_ENCODER_LOCAL_ONLY` | Restrict Cross-Encoder loading to local cache files | `true` |
-| `GEOGUARDIAN_RERANKING_CANDIDATE_LIMIT` | Maximum RRF candidates sent to the Cross-Encoder | `20` |
-| `GEOGUARDIAN_RERANKING_BATCH_SIZE` | Cross-Encoder inference batch size | `8` |
-| `GEOGUARDIAN_DOCUMENT_STATUS_PATH` | Document processing status JSON | `database/document_status.json` |
-| `GEOGUARDIAN_CORS_ORIGINS` | Allowed credentialed CORS origins | `http://localhost:5173,http://127.0.0.1:5173` |
-| `GEOGUARDIAN_CHAT_PROVIDER` | Chat provider (`ollama`, `gemini`, or legacy `local`) | `ollama` |
-| `OLLAMA_BASE_URL` | Local Ollama API base URL | `http://localhost:11434` |
-| `OLLAMA_MODEL` | Ollama chat model | `qwen3.5:4b` |
-| `OLLAMA_TIMEOUT_SECONDS` | Ollama request timeout | `120` |
-| `OLLAMA_NUM_CTX` | Ollama context size (bounded to 1,024–8,192) | `4096` |
-| `OLLAMA_NUM_PREDICT` | Maximum generated tokens (bounded to 1–2,048) | `1024` |
-| `GEOGUARDIAN_RAG_CONTEXT_MAX_CHARS` | Maximum rendered evidence context size for document answers | `16000` |
-| `GEOGUARDIAN_EMBEDDING_PROVIDER` | Embedding provider (`hash_fallback` or `sentence_transformers`) | `hash_fallback` (safe default) |
-| `GEOGUARDIAN_EMBEDDING_MODEL` | Sentence Transformers model name | `BAAI/bge-small-en-v1.5` |
-| `GEOGUARDIAN_EMBEDDING_CACHE_DIR` | Local embedding model cache | `%LOCALAPPDATA%\GeoGuardianAI\models\sentence-transformers` |
-| `GEOGUARDIAN_EMBEDDING_LOCAL_ONLY` | Load only locally cached model files | `true` |
-| `GEOGUARDIAN_EMBEDDING_BATCH_SIZE` | Maximum texts per embedding batch | `32` |
-| `VITE_API_BASE_URL` | Frontend API base URL | `http://127.0.0.1:8000` |
-| `GEOGUARDIAN_YOLO_WEIGHTS` | Local YOLO checkpoint | `models/yolo/yolo11n.pt` |
-| `GEOGUARDIAN_YOLO_DEVICE` | `cpu`, `cuda`, or a CUDA device | Automatic CUDA/CPU selection |
-| `GEOGUARDIAN_CLASSIFIER_CHECKPOINT` | Local image classifier checkpoint | `models/disaster_classifier/efficientnet_b0.pth` |
-| `GEOGUARDIAN_SAM2_URL` | Separately hosted SAM2 endpoint | `http://127.0.0.1:8765/segment` |
-| `GEMINI_API_KEY` | Optional key for Gemini-backed generation | Unset |
-| `GEMINI_MAX_OUTPUT_TOKENS` | Gemini Interactions response token limit | `4096` |
-| `GEOGUARDIAN_WEATHER_FORECAST_DAYS` | Open-Meteo forecast horizon (1–16 days) | `7` |
-| `GEOGUARDIAN_WEATHER_CACHE_TTL_SECONDS` | In-memory weather cache lifetime | `300` |
-| `GEOGUARDIAN_MAX_UPLOAD_SIZE_BYTES` | Document upload limit | `10485760` (10 MiB) |
+| `GEOGUARDIAN_GEOAPIFY_API_KEY` | Searching nearby facilities | No default key; set it in the project-root `.env`. |
+| `VITE_API_BASE_URL` | Frontend API is not at the default local URL | `http://127.0.0.1:8000`. Public frontend configuration only; never put secrets here. |
+| `GEOGUARDIAN_DATABASE_PATH` | Isolating or relocating rescue data | `backend/rescue/data/rescue.sqlite3`. |
+| `GEOGUARDIAN_DETECTION_DATABASE_PATH` | Isolating or relocating detection data | `backend/rescue/data/detection.sqlite3`. |
+| `GEOGUARDIAN_VECTOR_DATABASE_PATH` | Isolating the default document index | `database`. |
+| `GEOGUARDIAN_DOCUMENT_STATUS_PATH` | Relocating document status | `database/document_status.json`. |
+| `GEOGUARDIAN_CORS_ORIGINS` | Using a frontend origin other than the defaults | `http://localhost:5173,http://127.0.0.1:5173`. |
+| `GEOGUARDIAN_CHAT_PROVIDER` | Selecting a chat provider | `ollama`; supported values are `ollama`, `gemini`, and `local`. |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Using Ollama chat | `http://localhost:11434`, `qwen3.5:4b`. Ollama must be running and the model available. |
+| `GEMINI_API_KEY` | Selecting Gemini chat | Unset. Keep it only in the backend environment; Gemini is used only when selected. |
+| `GEOGUARDIAN_SAM2_URL` | Calling the optional segmentation service | `http://127.0.0.1:8765/segment`; requires a separately hosted compatible service. |
+| `GEOGUARDIAN_YOLO_WEIGHTS` | Selecting a non-default YOLO checkpoint | `models/yolo/yolo11n.pt`. |
+| `GEOGUARDIAN_CLASSIFIER_CHECKPOINT` | Selecting a non-default classifier checkpoint | `models/disaster_classifier/efficientnet_b0.pth`. |
 
-Gemini requests are made only when `GEOGUARDIAN_CHAT_PROVIDER=gemini`.
-| `GEOGUARDIAN_MAX_SPEECH_UPLOAD_SIZE_BYTES` | Audio upload limit | `10485760` (10 MiB) |
-| `GEOGUARDIAN_IMAGE_UPLOAD_MAX_BYTES` | Detection image upload limit | `52428800` (50 MiB) |
-| `GEOGUARDIAN_VIDEO_UPLOAD_MAX_BYTES` | Detection video upload limit | `1073741824` (1 GiB) |
-| `GEOGUARDIAN_DETECTION_UPLOAD_STORAGE_MAX_BYTES` | Detection upload storage limit | `2147483648` (2 GiB) |
+The source also defines optional controls for upload limits, weather caching,
+RAG context length, embedding caches, and the explicit Chroma migration path.
+Consult their defaults in the relevant modules before changing them. Do not
+enable ChromaDB by setting a provider alone: the validated migration and
+manifest are required.
 
-The database paths are read by their respective backend components. Keep
-optional credentials in the backend process environment; do not commit them or
-put them in frontend configuration.
+## Tests and verification
 
-## Models and datasets
-
-- The default YOLO checkpoint is `models/yolo/yolo11n.pt`. It is a generic
-  detector, not a validated disaster detector.
-- Image classification uses
-  `models/disaster_classifier/efficientnet_b0.pth` and compatible PyTorch,
-  torchvision, and Pillow packages.
-- Historical analytics read the bundled CSV files under
-  `datasets/source_data/indofloods_v1.0/`.
-- Flood prediction intentionally returns HTTP 503. Its model and feature
-  artifacts are not loaded or used until the original preprocessing and feature
-  contract is verified.
-- SAM2 weights and its standalone HTTP service are not included. The configured
-  URL must point to a separately provisioned compatible service.
-
-## API documentation
-
-With the backend running, use Swagger UI at
-`http://127.0.0.1:8000/docs`, ReDoc at `http://127.0.0.1:8000/redoc`, and the
-OpenAPI schema at `http://127.0.0.1:8000/openapi.json`. `/health` is a
-process-liveness check only; it does not verify external providers or model
-health.
-
-## Tests and checks
-
-From the repository root:
+Run from the repository root:
 
 ```powershell
 .\.venv-new\Scripts\python.exe -m pytest -q
 Set-Location frontend
+npm test
 npm run lint
 npm run build
 ```
 
-## Recommended demo workflow
+The backend suite covers API and service behavior including missions,
+allocations, vehicle device authorization and telemetry, GPS stop auditing,
+nearby facilities, detection, document ingestion/retrieval, weather, and
+historical analytics. Frontend tests cover dashboard helpers and workflows
+including facility presentation and vehicle/GPS tracking. These automated tests are not live provider tests and do not establish model
+accuracy or operational readiness. Verification for this README update:
 
-1. **Detection:** upload a supported image, inspect local model detections and
-   evidence, then explicitly confirm an incident before creating a mission.
-   The result is model output, not proof of a real disaster.
-2. **Rescue management:** use the seeded demo hospitals, shelters, teams,
-   vehicles, and inventory. Create or review a mission, allocate and release
-   resources, and advance mission status. These actions change local records;
-   they do not dispatch responders.
-3. **AI intelligence:** upload a UTF-8 TXT or text-based PDF, confirm indexed
-   status, scope chat to that document, and review retrieved sources and
-   provider/fallback metadata. Scanned PDFs are not OCR-processed.
-4. **Prediction and analytics:** inspect Open-Meteo forecasts (external,
-   model-based estimates), historical INDOFLOODS descriptions, and the
-   deterministic risk-priority calculation. Confirm flood prediction remains
-   unavailable; do not present simulated hardware metrics as measurements.
+- Backend: `1292 passed`; two ChromaDB deprecation warnings.
+- Frontend: `54 passed`; ESLint passed; production build passed.
+- Vite reported a bundle-size advisory for the 749 kB minified JavaScript
+  chunk; it did not fail the build.
+
+## Troubleshooting
+
+| Symptom | Checks |
+|---|---|
+| Geoapify search reports missing configuration | Set `GEOGUARDIAN_GEOAPIFY_API_KEY` in the root `.env`; restart the backend. A key is not needed for startup. |
+| Browser cannot reach the API | Check that Uvicorn is running on port 8000, Vite uses the same base URL, and `GEOGUARDIAN_CORS_ORIGINS` contains the exact frontend origin. |
+| Driver cannot verify a device | Confirm the credential was copied completely, the device has not been revoked, and the backend uses the database where it was provisioned. Never send the credential in a URL. |
+| GPS permission is unavailable | Use localhost for development or HTTPS in deployment, grant browser location permission, and keep the page active. |
+| Vehicle appears offline or not live | Verify telemetry was accepted and `location_received_at` is present. Profile coordinates and demo seeds are not GPS telemetry. |
+| Stop is local but not confirmed | Check backend connectivity and then refresh `/audit-events`; the UI does not claim that a failed stop request was recorded. |
+| Ollama chat is unavailable | Start Ollama and make the configured model available, select Gemini with a backend-only key, or use the limited `local` knowledge provider. |
+| Optional SAM2 segmentation fails | Verify `GEOGUARDIAN_SAM2_URL` and the separate compatible service. No SAM2 service is started by this project. |
+| Flood prediction returns 503 | This is intentional until the model's preprocessing and feature contract are verified. |
+| Python package installation fails | Use the verified Python 3.13 environment and review the failing dependency's Windows/PyTorch compatibility. GPU support is optional. |
 
 ## Known limitations
 
-- No authenticated operator identity, live dispatch, hospital/resource feed,
-  live sensor feed, or verified real-time disaster detection is provided.
-- Route calculations are straight-line estimates, not road navigation.
-- The ChangeFormer-compatible endpoint uses an OpenCV difference baseline.
-- Image OCR is unavailable because the referenced `EasyOCRScanner` module is
-  absent. Scanned PDFs are rejected.
-- Phase 2 adds BGE-small embedding support, but the current 1024-dimensional
-  JSON index remains on legacy hash vectors until Phase 3. Semantic mode is
-  deliberately rejected against that store; it does not fall back silently.
-- Speech may use the external Google Speech Recognition API or a clearly
-  identified simulated fallback. Translation is phrase substitution, not NLLB.
-- External LLM output is not guaranteed grounded or fact-verified; the local
-  rule-based fallback only returns matching retrieved passages.
-- Hardware/performance metrics are simulated or fixed placeholders, and system
-  health is not assessed.
-- Flood prediction remains unavailable (HTTP 503); no prediction accuracy is
-  claimed.
+- This is a prototype, not an emergency dispatch, notification, or official
+  alerting system.
+- No authenticated operator account or verified real-world identity is
+  provided. The device credential authenticates GPS telemetry only.
+- Facility discovery depends on Geoapify data and may consume account credits;
+  mapped facilities do not imply verified operating status, capacity, or
+  availability.
+- Browser GPS is foreground-oriented and may stop when the tab is hidden.
+- Demo seeds and operator-entered resource profiles are not verified
+  operational resources.
+- The default vehicle state is process-local as well as persisted; the
+  application is not guaranteed to coordinate multiple backend workers.
+- Route calculation is a deterministic straight-line/speed estimate, not
+  road-network routing or live traffic.
+- YOLO weights are generic COCO weights, not a validated disaster detector.
+  The classifier predictions and video tracking are not operationally
+  validated.
+- Change detection is an OpenCV image-difference baseline. SAM2 requires an
+  external service.
+- Flood prediction intentionally returns HTTP 503; historical analytics are
+  not live forecasting.
+- The default document index uses legacy hash vectors rather than semantic
+  embeddings. Chroma/BGE support requires explicit migration and activation.
+- Scanned-PDF/image OCR is unavailable. Speech may use an external service or
+  simulated fallback; translation is phrase substitution.
+- Some monitoring metrics are fixed or simulated placeholders.
+- No verified Docker, Render, or Vercel deployment configuration is included.
 
-## License and project team
+## Future scope
 
-This project is licensed under the MIT License and developed by Team GeoGuardian
-AI at Vishwakarma Institute of Technology (VIT Pune).
+Potential future work, subject to validation and security review:
+
+- Connect authenticated operators and verified resource/provider feeds.
+- Validate disaster-specific models and the flood model's preprocessing
+  contract before enabling predictions.
+- Integrate road-network routing and official warning sources.
+- Provision and monitor the external SAM2 service or remove the integration.
+- Evaluate a production persistence and multi-worker strategy.
+- Add deployment automation only after operational and security requirements
+  are defined.
+
+## Team contributions
+
+Names and individual contributions were not verifiable from the source
+repository. Keep these placeholders until the team confirms them:
+
+| Contributor | Module placeholder |
+|---|---|
+| Member 1 — name to be confirmed | Disaster detection and monitoring |
+| Member 2 — name to be confirmed | Emergency resource and mission management |
+| Member 3 — name to be confirmed | AI assistant and document retrieval |
+| Member 4 — name to be confirmed | Prediction and analytics |
+
+## Institution and project credits
+
+The existing project documentation credits **Team GeoGuardianAI** and
+**Vishwakarma Institute of Technology (VIT Pune)**. Confirm the preferred
+institutional wording and contributor names with the project team before
+publication. External datasets, models, and services retain their respective
+licenses, terms, and attribution requirements; see their source documentation.
+
+The historical dataset is INDOFLOODS v1.0 by Sai Kiran Kuntla and Manabendra
+Saharia (2025), DOI
+[10.5281/zenodo.14584655](https://doi.org/10.5281/zenodo.14584655), licensed
+CC BY 4.0. Its derived summaries do not imply author endorsement.
+
+The repository includes an MIT license. This project is provided without
+warranty and should not be used as the sole basis for emergency decisions.
